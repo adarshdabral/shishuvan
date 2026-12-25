@@ -1,0 +1,74 @@
+'use client';
+import { useState, Suspense } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { AuthFrame } from '@/components/AuthFrame';
+import { Icon, LoadingState } from '@/components/ui';
+
+function LoginForm() {
+  const router = useRouter();
+  const search = useSearchParams();
+  const next = search.get('next') || '/shop';
+  const { refresh } = useAuth();
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const onSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await api('/auth/login', { method: 'POST', json: { identifier, password } });
+      await refresh();
+      router.push(next);
+      router.refresh();
+    } catch (err: any) {
+      setError(err.message || 'Login failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <AuthFrame
+      eyebrow="Welcome back"
+      title="Log in to ShishuVan"
+      lead="Sign in to shop babycare essentials for your little one."
+      footer={
+        <>
+          <p className="muted" style={{ fontSize: '.92rem' }}>
+            New here? <Link href={`/register?next=${encodeURIComponent(next)}`} className="textlink">Create an account</Link>
+          </p>
+          <div className="auth-test-accounts">
+            <p style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: 6 }}>Development test accounts</p>
+            <p>Admin: admin@shishuvanstore.com / Admin@12345</p>
+            <p>Customer: customer@shishuvanstore.com / Customer@12345</p>
+          </div>
+        </>
+      }
+    >
+      {error && <div className="notice notice--error" style={{ marginTop: 18 }}>{error}</div>}
+      <form onSubmit={onSubmit} className="form-grid" style={{ marginTop: 26 }}>
+        <div>
+          <label className="label" htmlFor="login-id">Email or username</label>
+          <input id="login-id" className="input" value={identifier} onChange={e => setIdentifier(e.target.value)} required placeholder="you@example.com" autoComplete="username" />
+        </div>
+        <div>
+          <label className="label" htmlFor="login-pw">Password</label>
+          <input id="login-pw" className="input" type="password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Your password" autoComplete="current-password" />
+        </div>
+        <button type="submit" className="btn btn-primary btn-block" style={{ marginTop: 6 }} disabled={loading}>
+          {loading ? <><span className="spinner" /> Signing in…</> : <>Sign in <Icon name="arrow" size={18} className="arr" /></>}
+        </button>
+      </form>
+    </AuthFrame>
+  );
+}
+
+export default function LoginPage() {
+  return <Suspense fallback={<LoadingState label="Loading…" />}><LoginForm /></Suspense>;
+}

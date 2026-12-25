@@ -1,0 +1,140 @@
+import { Router } from 'express';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
+import { randomBytes } from 'crypto';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import { dashboard } from '../controllers/adminController.js';
+import {
+  listCategories, createCategory, updateCategory, deleteCategory,
+  listProducts, getProduct, createProduct, updateProduct, deleteProduct,
+  createVariant, updateVariant, deleteVariant, adjustInventory, listInventoryMovements
+} from '../controllers/adminProductController.js';
+import { downloadCsvTemplate, importProductsCsv } from '../controllers/adminCsvController.js';
+import { uploadImage, uploadImages } from '../controllers/uploadController.js';
+import {
+  listOrders, getOrder, updateOrderStatus, updatePaymentStatus,
+  listCustomers, getCustomer,
+  listCoupons, createCoupon, updateCoupon, deleteCoupon, couponStats,
+  listDiscounts, createDiscount, updateDiscount, deleteDiscount,
+  listCms, createCms, updateCms, deleteCms,
+  getSettings, updateSettings,
+  listNotifications, markNotificationRead, markAllNotificationsRead
+} from '../controllers/adminOpsController.js';
+
+const router = Router();
+
+const uploadsDir = path.resolve(process.cwd(), 'uploads');
+if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+
+// Derive the extension from the validated MIME type, never from user input.
+// Otherwise an attacker could upload e.g. HTML disguised as an image and have
+// it served from the public /uploads path.
+const EXT_BY_MIME = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/avif': '.avif',
+};
+const diskStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, uploadsDir),
+  filename: (_req, file, cb) => {
+    const ext = EXT_BY_MIME[file.mimetype];
+    const name = `${Date.now()}-${randomBytes(8).toString('hex')}${ext}`;
+    cb(null, name);
+  }
+});
+const imageUpload = multer({
+  storage: diskStorage,
+  limits: { fileSize: 8 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ok = ['image/jpeg','image/png','image/webp','image/gif','image/avif'].includes(file.mimetype);
+    cb(ok ? null : new Error('Only image files are allowed'), ok);
+  }
+});
+
+// CSV imports are parsed in-memory (the controller reads req.file.buffer).
+const csvUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ok = file.mimetype === 'text/csv' ||
+      file.mimetype === 'application/csv' ||
+      /\.csv$/i.test(file.originalname);
+    cb(ok ? null : new Error('Only CSV files are allowed'), ok);
+  }
+});
+
+router.use(requireAuth, requireRole('admin'));
+
+router.get('/dashboard', asyncHandler(dashboard));
+
+// Categories
+router.get('/categories', asyncHandler(listCategories));
+router.post('/categories', asyncHandler(createCategory));
+router.put('/categories/:id', asyncHandler(updateCategory));
+router.delete('/categories/:id', asyncHandler(deleteCategory));
+
+// Products & variants
+router.get('/products', asyncHandler(listProducts));
+router.get('/products/:id', asyncHandler(getProduct));
+router.post('/products', asyncHandler(createProduct));
+router.put('/products/:id', asyncHandler(updateProduct));
+router.delete('/products/:id', asyncHandler(deleteProduct));
+router.post('/products/:productId/variants', asyncHandler(createVariant));
+router.put('/variants/:variantId', asyncHandler(updateVariant));
+router.delete('/variants/:variantId', asyncHandler(deleteVariant));
+
+// Inventory
+router.post('/inventory/adjust', asyncHandler(adjustInventory));
+router.get('/inventory/movements', asyncHandler(listInventoryMovements));
+
+// CSV
+router.get('/csv/template', asyncHandler(downloadCsvTemplate));
+router.post('/csv/import', csvUpload.single('file'), asyncHandler(importProductsCsv));
+
+// Media uploads
+router.post('/uploads/image', imageUpload.single('file'), asyncHandler(uploadImage));
+router.post('/uploads/images', imageUpload.array('files', 10), asyncHandler(uploadImages));
+
+// Orders
+router.get('/orders', asyncHandler(listOrders));
+router.get('/orders/:id', asyncHandler(getOrder));
+router.patch('/orders/:id/status', asyncHandler(updateOrderStatus));
+router.patch('/orders/:id/payment', asyncHandler(updatePaymentStatus));
+
+// Customers
+router.get('/customers', asyncHandler(listCustomers));
+router.get('/customers/:id', asyncHandler(getCustomer));
+
+// Coupons
+router.get('/coupons', asyncHandler(listCoupons));
+router.post('/coupons', asyncHandler(createCoupon));
+router.put('/coupons/:id', asyncHandler(updateCoupon));
+router.delete('/coupons/:id', asyncHandler(deleteCoupon));
+router.get('/coupons/:id/stats', asyncHandler(couponStats));
+
+// Discounts
+router.get('/discounts', asyncHandler(listDiscounts));
+router.post('/discounts', asyncHandler(createDiscount));
+router.put('/discounts/:id', asyncHandler(updateDiscount));
+router.delete('/discounts/:id', asyncHandler(deleteDiscount));
+
+// CMS
+router.get('/cms/:type', asyncHandler(listCms));
+router.post('/cms/:type', asyncHandler(createCms));
+router.put('/cms/:type/:id', asyncHandler(updateCms));
+router.delete('/cms/:type/:id', asyncHandler(deleteCms));
+
+// Store settings (gift wrap / custom message pricing)
+router.get('/settings', asyncHandler(getSettings));
+router.put('/settings', asyncHandler(updateSettings));
+
+// Notifications
+router.get('/notifications', asyncHandler(listNotifications));
+router.patch('/notifications/:id/read', asyncHandler(markNotificationRead));
+router.patch('/notifications/read-all', asyncHandler(markAllNotificationsRead));
+
+export default router;

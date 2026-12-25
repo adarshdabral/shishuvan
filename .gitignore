@@ -1,0 +1,32 @@
+# Dependencies / builds
+node_modules/
+dist/
+.next/
+coverage/
+
+# Environment files (keep *.env.example)
+.env
+.env.local
+.env.*.local
+.env.production
+.env.development
+frontend/.env
+frontend/.env.*
+backend/.env
+backend/.env.*
+!frontend/.env.example
+!backend/.env.example
+
+# Runtime / local artifacts
+uploads/
+*.log
+.DS_Store
+
+# Agent/tooling artifacts
+.agents/
+.opencode/
+skills-lock.json
+
+# Large local reference files
+ShishuVan.html
+

@@ -1,0 +1,186 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { AdminShell } from '@/components/AdminShell';
+import { api, uploadFile } from '@/lib/api';
+import { EmptyState, Icon, LoadingState } from '@/components/ui';
+
+export default function AdminProductDetailPage() {
+  const params = useParams<{ id: string }>();
+  const [data, setData] = useState<any>(null);
+  const [categories, setCategories] = useState<any[]>([]);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [variantUploading, setVariantUploading] = useState(false);
+  const [variantForm, setVariantForm] = useState<any>({ sku:'', ageGroupLabel:'', minAgeMonths:0, maxAgeMonths:0, price:0, discountedPrice:'', stock:0, lowStockThreshold:5, imageUrl:'' });
+
+  const load = async () => {
+    const [p, c] = await Promise.all([api(`/admin/products/${params.id}`), api('/admin/categories')]);
+    setData(p); setCategories(c.categories || []);
+  };
+  useEffect(() => { load().catch((e:any)=>setErr(e.message)); /* eslint-disable-next-line */ }, [params.id]);
+
+  const saveProduct = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(''); setMsg('');
+    try {
+      const p = data.product;
+      await api(`/admin/products/${p._id}`, { method: 'PUT', json: {
+        name: p.name, description: p.description, shortDescription: p.shortDescription, category: p.category?._id || p.category,
+        gender: p.gender, images: p.images, isActive: p.isActive, isFeatured: p.isFeatured, specifications: p.specifications || [], tags: p.tags || []
+      }});
+      setMsg('Product saved.');
+      load();
+    } catch (e:any) { setErr(e.message); }
+  };
+
+  const uploadProductImage = async (file: File | null) => {
+    if (!file) return;
+    setUploading(true); setErr('');
+    try {
+      const res = await uploadFile('/admin/uploads/image', file);
+      const p = data.product;
+      setData({ ...data, product: { ...p, images: [{ url: res.url, alt: p.name, isPrimary: true, sortOrder: 0 }, ...(p.images || []).slice(1)] } });
+      setMsg('Image uploaded. Save the product to persist.');
+    } catch (e:any) { setErr(e.message || 'Upload failed'); }
+    finally { setUploading(false); }
+  };
+
+  const addVariant = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(''); setMsg('');
+    try {
+      const payload: any = { ...variantForm, price: Number(variantForm.price), minAgeMonths: Number(variantForm.minAgeMonths), maxAgeMonths: Number(variantForm.maxAgeMonths), stock: Number(variantForm.stock), lowStockThreshold: Number(variantForm.lowStockThreshold), discountedPrice: variantForm.discountedPrice === '' ? null : Number(variantForm.discountedPrice) };
+      if (payload.imageUrl) payload.images = [{ url: payload.imageUrl, alt: payload.ageGroupLabel }];
+      delete payload.imageUrl;
+      await api(`/admin/products/${params.id}/variants`, { method: 'POST', json: payload });
+      setMsg('Variant added.');
+      setVariantForm({ sku:'', ageGroupLabel:'', minAgeMonths:0, maxAgeMonths:0, price:0, discountedPrice:'', stock:0, lowStockThreshold:5, imageUrl:'' });
+      load();
+    } catch (e:any) { setErr(e.message); }
+  };
+
+  const uploadVariantImage = async (file: File | null) => {
+    if (!file) return;
+    setVariantUploading(true); setErr('');
+    try {
+      const res = await uploadFile('/admin/uploads/image', file);
+      setVariantForm((f:any) => ({ ...f, imageUrl: res.url }));
+      setMsg('Variant image uploaded.');
+    } catch (e:any) { setErr(e.message || 'Upload failed'); }
+    finally { setVariantUploading(false); }
+  };
+
+  const updateVariant = async (v: any) => {
+    setErr(''); setMsg('');
+    try {
+      await api(`/admin/variants/${v._id}`, { method: 'PUT', json: {
+        sku: v.sku, ageGroupLabel: v.ageGroupLabel, minAgeMonths: Number(v.minAgeMonths), maxAgeMonths: Number(v.maxAgeMonths),
+        price: Number(v.price), discountedPrice: v.discountedPrice === '' || v.discountedPrice === null ? null : Number(v.discountedPrice),
+        stock: Number(v.stock), lowStockThreshold: Number(v.lowStockThreshold), isActive: v.isActive
+      }});
+      setMsg(`Variant ${v.sku} updated.`);
+      load();
+    } catch (e:any) { setErr(e.message); }
+  };
+
+  const deleteVariant = async (id: string) => {
+    if (!confirm('Delete this variant?')) return;
+    await api(`/admin/variants/${id}`, { method: 'DELETE' });
+    load();
+  };
+
+  if (!data) return <AdminShell title="Product"><LoadingState label="Loading product…" /></AdminShell>;
+  const p = data.product;
+  const variants = data.variants || [];
+
+  return (
+    <AdminShell title={`Product: ${p.name}`}>
+      {msg && <p className="notice notice--success">{msg}</p>}
+      {err && <p className="notice notice--error">{err}</p>}
+
+      <form onSubmit={saveProduct} className="panel">
+        <div className="panel-head"><div><p className="eyebrow">Product details</p><h2 style={{ marginTop: 6 }}>Core information</h2></div><Icon name="edit" size={20} /></div>
+        <div className="form-grid cols-2">
+          <div><label className="label" htmlFor="pd-name">Name</label><input id="pd-name" className="input" value={p.name} onChange={e=>setData({...data, product:{...p, name:e.target.value}})} /></div>
+          <div><label className="label" htmlFor="pd-cat">Category</label><select id="pd-cat" className="select" value={p.category?._id || p.category} onChange={e=>setData({...data, product:{...p, category:e.target.value}})}>{categories.map((c:any)=><option key={c._id} value={c._id}>{c.name}</option>)}</select></div>
+          <div><label className="label" htmlFor="pd-gender">Gender</label><select id="pd-gender" className="select" value={p.gender} onChange={e=>setData({...data, product:{...p, gender:e.target.value}})}><option value="unisex">Unisex</option><option value="boys">Boys</option><option value="girls">Girls</option></select></div>
+          <div>
+            <label className="label" htmlFor="pd-img">Primary image (upload or URL)</label>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <input id="pd-img" className="input" style={{ flex: 1, minWidth: 180 }} value={p.images?.[0]?.url || ''} onChange={e=>setData({...data, product:{...p, images:[{ url:e.target.value, alt:p.name, isPrimary:true, sortOrder:0 }]}})} />
+              <label className="admin-upload">
+                {uploading ? 'Uploading…' : 'Upload'}
+                <input type="file" accept="image/*" disabled={uploading} onChange={e=>uploadProductImage(e.target.files?.[0] || null)} />
+              </label>
+            </div>
+            {p.images?.[0]?.url && <img src={p.images[0].url} alt="Preview" className="preview-thumb" />}
+          </div>
+          <div className="span-2"><label className="label" htmlFor="pd-short">Short description</label><input id="pd-short" className="input" value={p.shortDescription||''} onChange={e=>setData({...data, product:{...p, shortDescription:e.target.value}})} /></div>
+          <div className="span-2"><label className="label" htmlFor="pd-desc">Description</label><textarea id="pd-desc" className="textarea" value={p.description||''} onChange={e=>setData({...data, product:{...p, description:e.target.value}})} /></div>
+          <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label className="admin-check"><input type="checkbox" checked={!!p.isActive} onChange={e=>setData({...data, product:{...p, isActive:e.target.checked}})} /> Active</label>
+            <label className="admin-check"><input type="checkbox" checked={!!p.isFeatured} onChange={e=>setData({...data, product:{...p, isFeatured:e.target.checked}})} /> Featured</label>
+          </div>
+          <div className="span-2"><button className="btn btn-primary" type="submit">Save product <Icon name="check" size={16} /></button></div>
+        </div>
+      </form>
+
+      <section className="panel">
+        <div className="panel-head">
+          <div><p className="eyebrow">Purchasable SKUs</p><h2 style={{ marginTop: 6 }}>Age-specific variants</h2><p>Each variant has its own age range, price, SKU, and stock. Cart/orders use the selected variant.</p></div>
+          <span className="badge badge-brand">{variants.length} variants</span>
+        </div>
+        {variants.length === 0 ? (
+          <EmptyState icon="layers" title="No variants yet" description="Add at least one age-specific variant so the product can be purchased." />
+        ) : (
+          <div className="table-scroll">
+            <table className="admin-table">
+              <thead><tr><th>SKU</th><th>Age label</th><th>Min mo</th><th>Max mo</th><th>Price</th><th>Discounted</th><th>Stock</th><th>Low</th><th>Active</th><th>Actions</th></tr></thead>
+              <tbody>
+                {variants.map((v:any, idx:number) => (
+                  <tr key={v._id}>
+                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 110 }} value={v.sku} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, sku:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 120 }} value={v.ageGroupLabel} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, ageGroupLabel:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 70 }} type="number" value={v.minAgeMonths} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, minAgeMonths:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 70 }} type="number" value={v.maxAgeMonths} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, maxAgeMonths:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 90 }} type="number" value={v.price} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, price:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 90 }} type="number" value={v.discountedPrice ?? ''} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, discountedPrice:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 76 }} type="number" value={v.stock} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, stock:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 64 }} type="number" value={v.lowStockThreshold} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, lowStockThreshold:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                    <td><input type="checkbox" style={{ width: 18, height: 18, accentColor: 'var(--primary)' }} checked={!!v.isActive} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, isActive:e.target.checked}; setData({...data, variants:nv}); }} /></td>
+                    <td><div className="inline-actions" style={{ whiteSpace: 'nowrap' }}><button onClick={()=>updateVariant(v)}>Save</button><button className="danger" onClick={()=>deleteVariant(v._id)}>Delete</button></div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <form onSubmit={addVariant} className="panel">
+        <div className="panel-head"><div><p className="eyebrow">New SKU</p><h2 style={{ marginTop: 6 }}>Add variant</h2></div><Icon name="plus" size={20} /></div>
+        <div className="form-grid cols-4">
+          <div><label className="label" htmlFor="av-sku">SKU</label><input id="av-sku" className="input" value={variantForm.sku} onChange={e=>setVariantForm({...variantForm, sku:e.target.value})} required placeholder="ABC-02" /></div>
+          <div><label className="label" htmlFor="av-age">Age label</label><input id="av-age" className="input" value={variantForm.ageGroupLabel} onChange={e=>setVariantForm({...variantForm, ageGroupLabel:e.target.value})} required placeholder="2-6 months" /></div>
+          <div><label className="label" htmlFor="av-min">Min age (months)</label><input id="av-min" className="input" type="number" value={variantForm.minAgeMonths} onChange={e=>setVariantForm({...variantForm, minAgeMonths:e.target.value})} required /></div>
+          <div><label className="label" htmlFor="av-max">Max age (months)</label><input id="av-max" className="input" type="number" value={variantForm.maxAgeMonths} onChange={e=>setVariantForm({...variantForm, maxAgeMonths:e.target.value})} required /></div>
+          <div><label className="label" htmlFor="av-price">Price (₹)</label><input id="av-price" className="input" type="number" value={variantForm.price} onChange={e=>setVariantForm({...variantForm, price:e.target.value})} required /></div>
+          <div><label className="label" htmlFor="av-disc">Discounted price (optional)</label><input id="av-disc" className="input" type="number" value={variantForm.discountedPrice} onChange={e=>setVariantForm({...variantForm, discountedPrice:e.target.value})} /></div>
+          <div><label className="label" htmlFor="av-stock">Stock</label><input id="av-stock" className="input" type="number" value={variantForm.stock} onChange={e=>setVariantForm({...variantForm, stock:e.target.value})} required /></div>
+          <div><label className="label" htmlFor="av-low">Low stock threshold</label><input id="av-low" className="input" type="number" value={variantForm.lowStockThreshold} onChange={e=>setVariantForm({...variantForm, lowStockThreshold:e.target.value})} /></div>
+          <div className="span-2">
+            <label className="label" htmlFor="av-img">Variant image (optional, upload or URL)</label>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <input id="av-img" className="input" style={{ flex: 1, minWidth: 180 }} value={variantForm.imageUrl} onChange={e=>setVariantForm({...variantForm, imageUrl:e.target.value})} placeholder="https://..." />
+              <label className="admin-upload">
+                {variantUploading ? 'Uploading…' : 'Upload'}
+                <input type="file" accept="image/*" disabled={variantUploading} onChange={e=>uploadVariantImage(e.target.files?.[0] || null)} />
+              </label>
+            </div>
+          </div>
+          <div className="span-2" style={{ display: 'flex', alignItems: 'end' }}><button className="btn btn-primary" type="submit">Add variant</button></div>
+        </div>
+      </form>
+    </AdminShell>
+  );
+}
