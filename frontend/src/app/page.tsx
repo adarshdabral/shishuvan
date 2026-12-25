@@ -57,6 +57,26 @@ export default function HomePage() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Subtle hero parallax (homepage only, respects reduced motion / touch devices)
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!window.matchMedia('(pointer: fine)').matches) return;
+    const hero = document.getElementById('hero') as HTMLElement | null;
+    if (!hero) return;
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const y = Math.min(window.scrollY, 700);
+        hero.style.setProperty('--hero-py', `${y * 0.06}px`);
+        hero.style.setProperty('--hero-py-slow', `${y * 0.03}px`);
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('scroll', onScroll); hero.style.removeProperty('--hero-py'); hero.style.removeProperty('--hero-py-slow'); };
+  }, []);
+
   const gate = (dest: string) => {
     if (loading) return;
     router.push(user ? dest : `/login?next=${encodeURIComponent(dest)}`);
@@ -82,14 +102,14 @@ export default function HomePage() {
       <section className="hero" id="hero">
         <div className="wrap hero-grid">
           <div className="hero-copy">
-            <span className="hero-pill"><Icon name="sparkle" size={15} /> Lavender &amp; Milk · New Season</span>
-            <h1>Little things.<br /><em>Big love.</em></h1>
-            <p className="hero-sub">Thoughtfully made babycare and kidswear for every tiny chapter — soft on delicate skin, joyful to wear, and priced for the exact age you need.</p>
-            <div className="hero-actions">
+            <span className="hero-pill hero-enter"><Icon name="sparkle" size={15} /> Lavender &amp; Milk · New Season</span>
+            <h1 className="hero-enter hero-enter-d1">Little things.<br /><em>Big love.</em></h1>
+            <p className="hero-sub hero-enter hero-enter-d2">Thoughtfully made babycare and kidswear for every tiny chapter — soft on delicate skin, joyful to wear, and priced for the exact age you need.</p>
+            <div className="hero-actions hero-enter hero-enter-d3">
               <a href="/shop" onClick={gateLink('/shop')} className="btn btn-primary btn-lg">Shop the collection <Icon name="arrow" size={18} /></a>
               <a href="#growing" className="btn btn-outline btn-lg">Explore by age <Icon name="chevron" size={17} /></a>
             </div>
-            <div className="hero-trust">
+            <div className="hero-trust hero-enter hero-enter-d4">
               <div><strong>0–16 yrs</strong><span>Age-specific fits</span></div>
               <div className="divider" />
               <div><strong>GOTS cotton</strong><span>Kind to skin</span></div>
@@ -98,9 +118,9 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="hero-visual">
-            <div className="hero-blob" aria-hidden="true" />
-            <div className="hero-photo">
+          <div className="hero-visual hero-visual-enter">
+            <div className="hero-blob hero-parallax-slow" aria-hidden="true" />
+            <div className="hero-photo hero-parallax">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/images/ref/feat-2.png" alt="Child in a cream dress with blush ruffles among paper flowers" fetchPriority="high" />
             </div>
@@ -177,7 +197,7 @@ export default function HomePage() {
             </div>
             <a href="/shop" onClick={gateLink('/shop')} className="textlink">View full catalog →</a>
           </div>
-          <div className="bento-grid reveal">
+          <div className="bento-grid reveal stagger">
             {CATEGORY_TILES.map((c, i) => (
               <a key={c.name} href={`/shop?category=${encodeURIComponent(c.slug)}`} onClick={gateLink(`/shop?category=${encodeURIComponent(c.slug)}`)} className={`bento-tile ${c.size} ${c.tone}`}>
                 <div className="bento-copy">
@@ -205,7 +225,7 @@ export default function HomePage() {
             </div>
             <a href="/shop" onClick={gateLink('/shop')} className="btn btn-outline btn-sm">Shop all products <Icon name="arrow" size={15} /></a>
           </div>
-          <div className="home-product-grid reveal">
+          <div className="home-product-grid reveal stagger">
             {featured.map((p: any, i: number) => (
               p.slug
                 ? <ProductCard key={p._id || i} product={p} onNotify={setToast} badge={i === 0 ? 'Bestseller' : undefined} />
@@ -223,9 +243,9 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* CAMPAIGN — deep violet contrast */}
+      {/* BRAND STORY — editorial, scroll-revealed */}
       <section className="campaign" id="campaign">
-        <div className="wrap campaign-grid">
+        <div className="wrap campaign-grid reveal">
           <div className="campaign-media">
             {SCENES.map((s, i) => (
               // eslint-disable-next-line @next/next/no-img-element
@@ -257,7 +277,7 @@ export default function HomePage() {
               <h2>Drawn first. <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>Sewn with care.</span></h2>
             </div>
           </div>
-          <div className="values-grid reveal">
+          <div className="values-grid reveal stagger">
             {[
               { icon: 'leaf' as const, title: 'Kind fabrics only', text: 'GOTS-certified cottons, tag-free necklines and flat seams. If it isn’t soft enough for a newborn nap, it doesn’t leave our atelier.' },
               { icon: 'sparkle' as const, title: 'Hand-drawn motifs', text: 'Stars, clouds and butterflies begin as pencil sketches, then become embroidery, prints and the little details children hunt for.' },
@@ -313,6 +333,28 @@ export default function HomePage() {
                 <p className="muted">{f.answer}</p>
               </details>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* BRAND CLOSING — visual transition to shop */}
+      <section className="brand-close">
+        <div className="wrap brand-close-grid reveal">
+          <div className="brand-close-media">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/images/ref/camp-2.webp" alt="Softly styled children's clothing, made to be loved and handed down" loading="lazy" />
+            <div className="brand-close-note">
+              <span className="editorial">for every little chapter</span>
+            </div>
+          </div>
+          <div className="brand-close-copy">
+            <p className="eyebrow">Made for the moments that matter</p>
+            <h2>Ready for their <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>next chapter?</span></h2>
+            <p className="muted">Soft essentials, joyful outfits and thoughtful gifts — chosen by age, made with care, and ready to be loved.</p>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 28 }}>
+              <a href="/shop" onClick={gateLink('/shop')} className="btn btn-primary btn-lg">Shop the collection <Icon name="arrow" size={18} /></a>
+              <a href="#growing" className="btn btn-outline btn-lg">Find their age <Icon name="chevron" size={17} /></a>
+            </div>
           </div>
         </div>
       </section>
@@ -405,8 +447,15 @@ export default function HomePage() {
         .campaign::before { content: ""; position: absolute; left: -100px; bottom: -140px; width: 380px; height: 380px; border-radius: 50%; background: rgb(255 184 200 / .14); }
         .campaign-grid { display: grid; grid-template-columns: .95fr 1.05fr; gap: 60px; align-items: center; position: relative; z-index: 1; }
         .campaign-media { border-radius: 32px; overflow: hidden; aspect-ratio: 4 / 4.5; position: relative; background: #4C1D95; border: 6px solid rgb(255 255 255 / .12); }
-        .campaign-media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .6s ease; }
+        .campaign-media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.05); transition: opacity .6s ease, transform 1.1s cubic-bezier(.2,.8,.2,1); }
         .campaign-media img.on { opacity: 1; }
+        .campaign-grid.in .campaign-media img.on { transform: scale(1); }
+        .campaign-copy > * { opacity: 0; transform: translateY(12px); transition: opacity .5s ease, transform .5s cubic-bezier(.2,.8,.2,1); }
+        .campaign-grid.in .campaign-copy > * { opacity: 1; transform: none; }
+        .campaign-grid.in .campaign-copy > *:nth-child(2) { transition-delay: .07s; }
+        .campaign-grid.in .campaign-copy > *:nth-child(3) { transition-delay: .14s; }
+        .campaign-grid.in .campaign-copy > *:nth-child(4) { transition-delay: .21s; }
+        .campaign-grid.in .campaign-copy > *:nth-child(5) { transition-delay: .28s; }
         .campaign-media-label { position: absolute; left: 18px; bottom: 18px; display: inline-flex; align-items: center; gap: 7px; padding: 9px 15px; border-radius: 99px; background: rgb(255 255 255 / .92); color: var(--ink); font-size: .78rem; font-weight: 700; }
         .campaign-copy h2 { color: #fff; font-size: clamp(2.2rem, 4.5vw, 3.6rem); margin: 14px 0 16px; max-width: 16ch; }
         .campaign-copy > p:not(.eyebrow) { color: rgb(237 230 255 / .88); max-width: 46ch; font-size: 1.04rem; line-height: 1.7; }
@@ -434,6 +483,14 @@ export default function HomePage() {
         .faq-item summary svg { color: rgb(var(--brand-700)); transition: transform .25s; flex: none; }
         .faq-item[open] summary svg { transform: rotate(45deg); }
         .faq-item p { padding-bottom: 18px; font-size: .92rem; line-height: 1.7; }
+        .brand-close { padding: 84px 0 40px; background: var(--bg); overflow: hidden; }
+        .brand-close-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center; }
+        .brand-close-media { position: relative; border-radius: 32px; overflow: hidden; aspect-ratio: 4 / 4.6; background: rgb(var(--brand-100)); box-shadow: 0 24px 56px rgb(76 29 149 / .14); }
+        .brand-close-media img { width: 100%; height: 100%; object-fit: cover; transition: transform 1.2s cubic-bezier(.2,.8,.2,1); }
+        .brand-close-grid.in .brand-close-media img { transform: scale(1.03); }
+        .brand-close-note { position: absolute; right: 18px; bottom: 18px; background: rgb(255 255 255 / .92); color: rgb(var(--brand-700)); padding: 10px 18px; border-radius: 999px; font-size: 1.05rem; box-shadow: 0 10px 24px rgb(41 35 59 / .1); }
+        .brand-close-copy h2 { font-size: clamp(2rem, 4vw, 3.2rem); margin: 14px 0 16px; max-width: 14ch; line-height: 1.05; }
+        .brand-close-copy p.muted { max-width: 44ch; font-size: 1.02rem; line-height: 1.75; }
         .newsletter { background: rgb(var(--blush-100)); padding: 58px 0; margin-top: 20px; }
         .newsletter-inner { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; }
         .newsletter h2 { font-size: clamp(1.8rem, 3.2vw, 2.5rem); margin: 12px 0 10px; max-width: 24ch; }

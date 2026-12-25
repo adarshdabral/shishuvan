@@ -267,15 +267,38 @@ p { margin: 0; }
 /* ---------- Motion ---------- */
 .reveal { opacity: 0; transform: translateY(22px); transition: opacity .6s ease, transform .6s cubic-bezier(.2,.8,.2,1); }
 .reveal.in { opacity: 1; transform: none; }
+.stagger > * { opacity: 0; transform: translateY(18px); transition: opacity .55s ease, transform .55s cubic-bezier(.2,.8,.2,1); }
+.stagger.in > * { opacity: 1; transform: none; }
+.stagger.in > *:nth-child(2) { transition-delay: .07s; }
+.stagger.in > *:nth-child(3) { transition-delay: .14s; }
+.stagger.in > *:nth-child(4) { transition-delay: .21s; }
+.stagger.in > *:nth-child(5) { transition-delay: .28s; }
+.stagger.in > *:nth-child(6) { transition-delay: .35s; }
+/* Hero entrance (homepage only) — fast, never blocks shopping CTAs */
+.hero-enter { opacity: 0; transform: translateY(14px); animation: hero-rise .55s cubic-bezier(.2,.8,.2,1) forwards; }
+.hero-enter-d1 { animation-delay: .05s; } .hero-enter-d2 { animation-delay: .1s; } .hero-enter-d3 { animation-delay: .15s; } .hero-enter-d4 { animation-delay: .2s; }
+@keyframes hero-rise { to { opacity: 1; transform: none; } }
+.hero-visual-enter { opacity: 0; transform: translateY(20px) scale(.985); animation: hero-visual .7s cubic-bezier(.2,.8,.2,1) .08s forwards; }
+@keyframes hero-visual { to { opacity: 1; transform: none; } }
+.hero-parallax { will-change: transform; transform: translate3d(0, var(--hero-py, 0px), 0); }
+.hero-parallax-slow { will-change: transform; transform: translate3d(0, var(--hero-py-slow, 0px), 0); }
+
 .marquee { overflow: hidden; border-block: 1px solid var(--line); background: #fff; padding: 13px 0; }
 .marquee-track { display: flex; gap: 44px; width: max-content; animation: mq 36s linear infinite; font-size: .88rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: rgb(var(--brand-700)); white-space: nowrap; }
 @keyframes mq { to { transform: translateX(-50%); } }
 .float-slow { animation: floaty 7s ease-in-out infinite; }
 @keyframes floaty { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-12px) rotate(3deg); } }
 
+@media (hover: none), (pointer: coarse) {
+  .hero-parallax, .hero-parallax-slow { transform: none !important; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
-  .reveal { opacity: 1; transform: none; }
+  .reveal, .stagger > * { opacity: 1; transform: none; }
+  .hero-enter, .hero-visual-enter { opacity: 1; transform: none; animation: none; }
+  .hero-parallax, .hero-parallax-slow { transform: none !important; }
+  .campaign-copy > * { opacity: 1; transform: none; }
+  .campaign-media img, .brand-close-media img { transform: none !important; }
 }
 
 /* ---------- Admin shell & studio chrome ---------- */

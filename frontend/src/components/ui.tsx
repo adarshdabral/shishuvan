@@ -71,7 +71,8 @@ export function RevealObserver() {
     }
     const io = new IntersectionObserver((entries) => {
       entries.forEach(entry => {
-        if (entry.isIntersecting) {
+        // Reveal when in view, or when a fast scroll/anchor jump has already passed it
+        if (entry.isIntersecting || entry.boundingClientRect.bottom < 0) {
           entry.target.classList.add('in');
           io.unobserve(entry.target);
         }
