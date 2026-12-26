@@ -22,6 +22,10 @@ async function refreshSession(): Promise<boolean> {
 }
 
 function shouldAttemptRefresh(path: string) {
+  // /auth/me is the session-restore probe: if the access token expired but the
+  // refresh token is still valid, allow one refresh+retry so sessions persist.
+  // Never refresh the refresh/login/register/logout endpoints themselves.
+  if (path === '/auth/me') return true;
   return !path.startsWith('/auth/');
 }
 

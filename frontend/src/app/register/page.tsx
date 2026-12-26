@@ -3,15 +3,15 @@ import { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { useAuth, resolvePostAuthDestination } from '@/lib/auth';
 import { AuthFrame } from '@/components/AuthFrame';
 import { Icon, LoadingState } from '@/components/ui';
 
 function RegisterForm() {
   const router = useRouter();
   const search = useSearchParams();
-  const next = search.get('next') || '/shop';
-  const { refresh } = useAuth();
+  const nextParam = search.get('next');
+  const { refresh, setSessionUser } = useAuth();
   const [form, setForm] = useState({ name: '', email: '', phone: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -21,9 +21,11 @@ function RegisterForm() {
     setError('');
     setLoading(true);
     try {
-      await api('/auth/register', { method: 'POST', json: form });
-      await refresh();
-      router.push(next);
+      const data = await api<{ user?: any }>('/auth/register', { method: 'POST', json: form });
+      const user = data?.user || (await refresh());
+      if (user) setSessionUser(user);
+      const destination = resolvePostAuthDestination(nextParam, user?.role);
+      router.replace(destination);
       router.refresh();
     } catch (err: any) {
       setError(err.message || 'Registration failed');
@@ -39,7 +41,7 @@ function RegisterForm() {
       lead="Create an account to start shopping for your little one."
       footer={
         <p className="muted" style={{ fontSize: '.92rem' }}>
-          Already have an account? <Link href={`/login?next=${encodeURIComponent(next)}`} className="textlink">Log in</Link>
+          Already have an account? <Link href={nextParam ? `/login?next=${encodeURIComponent(nextParam)}` : '/login'} className="textlink">Log in</Link>
         </p>
       }
     >

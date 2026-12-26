@@ -154,6 +154,8 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on pushes/PRs: backend lint + t
 
 Authentication uses the **same-origin API proxy** pattern (Option A): the browser calls `/api/*` on the Vercel frontend origin, and Next rewrites those requests to the Render backend. This keeps HttpOnly auth cookies first-party with `SameSite=Lax; Secure`, avoiding cross-site cookie blocking.
 
+Do not set `NEXT_PUBLIC_API_URL` to the Render URL in production. That makes browser auth cross-site, so `SameSite=Lax` refresh cookies are not sent and `/api/auth/me` and `/api/auth/refresh` return 401.
+
 ### Backend (Render Web Service)
 - Root directory: `backend`
 - Build command: `npm install`

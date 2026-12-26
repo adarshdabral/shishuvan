@@ -3,15 +3,15 @@ import { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { useAuth, resolvePostAuthDestination } from '@/lib/auth';
 import { AuthFrame } from '@/components/AuthFrame';
 import { Icon, LoadingState } from '@/components/ui';
 
 function LoginForm() {
   const router = useRouter();
   const search = useSearchParams();
-  const next = search.get('next') || '/shop';
-  const { refresh } = useAuth();
+  const nextParam = search.get('next');
+  const { refresh, setSessionUser } = useAuth();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -22,9 +22,11 @@ function LoginForm() {
     setError('');
     setLoading(true);
     try {
-      await api('/auth/login', { method: 'POST', json: { identifier, password } });
-      await refresh();
-      router.push(next);
+      const data = await api<{ user?: any }>('/auth/login', { method: 'POST', json: { identifier, password } });
+      const user = data?.user || (await refresh());
+      if (user) setSessionUser(user);
+      const destination = resolvePostAuthDestination(nextParam, user?.role);
+      router.replace(destination);
       router.refresh();
     } catch (err: any) {
       setError(err.message || 'Login failed');
@@ -41,7 +43,7 @@ function LoginForm() {
       footer={
         <>
           <p className="muted" style={{ fontSize: '.92rem' }}>
-            New here? <Link href={`/register?next=${encodeURIComponent(next)}`} className="textlink">Create an account</Link>
+            New here? <Link href={nextParam ? `/register?next=${encodeURIComponent(nextParam)}` : '/register'} className="textlink">Create an account</Link>
           </p>
           <div className="auth-test-accounts">
             <p style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: 6 }}>Development test accounts</p>

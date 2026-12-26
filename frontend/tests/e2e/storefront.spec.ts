@@ -116,6 +116,32 @@ test.describe('storefront routes and quality', () => {
   });
 });
 
+test.describe('authentication routing', () => {
+  test('admin login enters the Admin Shell even when next points to the shop', async ({ page }) => {
+    await login(page, ADMIN, '/shop');
+
+    await expect(page).toHaveURL(/\/admin(?:\/)?$/);
+    await expect(page.getByRole('navigation', { name: 'Admin navigation' })).toBeVisible();
+
+    const frontendOrigin = new URL(page.url()).origin;
+    await page.context().addCookies([{
+      name: 'accessToken',
+      value: 'invalid.access.token',
+      url: frontendOrigin,
+      httpOnly: true,
+      secure: false,
+      sameSite: 'Lax',
+    }]);
+    await page.reload();
+
+    await expect(page.getByRole('navigation', { name: 'Admin navigation' })).toBeVisible();
+    const meStatus = await page.evaluate(async () => (
+      await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
+    ).status);
+    expect(meStatus).toBe(200);
+  });
+});
+
 test.describe('CMS edit reflects on homepage', () => {
   test('admin can edit hero content and homepage reflects it', async ({ page }) => {
     test.slow();
