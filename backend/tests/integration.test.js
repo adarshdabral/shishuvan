@@ -8,7 +8,12 @@ import mongoose from 'mongoose';
 
 // Configure isolated local MongoDB before importing app modules.
 const DB_PORT = 27099;
-const DB_URI = `mongodb://127.0.0.1:${DB_PORT}/shishuvan_test`;
+const TEST_DB_URI = process.env.TEST_MONGODB_URI;
+if (TEST_DB_URI && !['127.0.0.1', 'localhost'].includes(new URL(TEST_DB_URI).hostname)) {
+  throw new Error('TEST_MONGODB_URI must point to a local, isolated test MongoDB service');
+}
+const DB_URI = TEST_DB_URI || `mongodb://127.0.0.1:${DB_PORT}/shishuvan_test`;
+const managesMongo = !TEST_DB_URI;
 process.env.NODE_ENV = 'test';
 process.env.MONGODB_URI = DB_URI;
 process.env.CLIENT_URL = 'http://localhost:3000';
@@ -19,6 +24,7 @@ process.env.CASHFREE_ENABLED = 'false';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let mongod, server, base, dbpath, models, DEFAULT_HOME_CONTENT;
+let mongodSpawnError, mongodExit;
 let adminCookie = '', customerCookie = '';
 let productId, variantId, orderId;
 const uploadedFiles = [];
@@ -45,17 +51,34 @@ function cookieHeader(setCookies) {
 }
 
 before(async () => {
-  dbpath = fs.mkdtempSync(path.join(os.tmpdir(), 'shishuvan-test-'));
-  mongod = spawn('mongod', ['--dbpath', dbpath, '--port', String(DB_PORT), '--bind_ip', '127.0.0.1', '--quiet'], { stdio: 'ignore' });
+  if (managesMongo) {
+    dbpath = fs.mkdtempSync(path.join(os.tmpdir(), 'shishuvan-test-'));
+    mongod = spawn('mongod', ['--dbpath', dbpath, '--port', String(DB_PORT), '--bind_ip', '127.0.0.1', '--quiet'], { stdio: 'ignore' });
+    mongod.on('error', error => { mongodSpawnError = error; });
+    mongod.on('exit', (code, signal) => { mongodExit = { code, signal }; });
+  }
+
   let connected = false;
+  let connectionError;
   for (let i = 0; i < 60; i++) {
     try {
       await mongoose.connect(DB_URI, { serverSelectionTimeoutMS: 500 });
       connected = true;
       break;
-    } catch { await sleep(250); }
+    } catch (error) {
+      connectionError = error;
+      if (mongodSpawnError) {
+        throw new Error('Could not start local mongod; install MongoDB or set TEST_MONGODB_URI to a local test service', { cause: mongodSpawnError });
+      }
+      if (mongodExit) {
+        throw new Error(`Local mongod exited before becoming ready (code ${mongodExit.code}, signal ${mongodExit.signal})`, { cause: error });
+      }
+      await sleep(250);
+    }
   }
-  assert.equal(connected, true, 'local mongod must start');
+  if (!connected) {
+    throw new Error('MongoDB test service did not become ready after 60 attempts', { cause: connectionError });
+  }
 
   const { app } = await import('../src/server.js');
   server = await new Promise(resolve => {
@@ -102,13 +125,65 @@ before(async () => {
   await FeaturedProduct.create({ product: product._id, isActive: true, sortOrder: 0 });
 });
 
+async function stopMongo() {
+  if (!mongod || mongodSpawnError || mongod.exitCode !== null || mongod.signalCode !== null) return;
+
+  await new Promise((resolve, reject) => {
+    let killTimer;
+    let exitTimer;
+    const cleanup = () => {
+      clearTimeout(killTimer);
+      clearTimeout(exitTimer);
+      mongod.removeListener('exit', onExit);
+    };
+    const onExit = () => {
+      cleanup();
+      resolve();
+    };
+
+    mongod.once('exit', onExit);
+    killTimer = setTimeout(() => {
+      try {
+        if (!mongod.kill('SIGKILL')) return onExit();
+        exitTimer = setTimeout(() => {
+          cleanup();
+          reject(new Error('Local mongod did not exit after SIGKILL'));
+        }, 5000);
+      } catch (error) {
+        cleanup();
+        reject(error);
+      }
+    }, 5000);
+    killTimer.unref();
+
+    try {
+      if (!mongod.kill('SIGTERM')) onExit();
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+}
+
 after(async () => {
-  if (server) await new Promise(r => server.close(r));
-  if (mongoose.connection.readyState) await mongoose.disconnect();
-  if (mongod) mongod.kill('SIGTERM');
-  for (const f of uploadedFiles) { try { fs.unlinkSync(f); } catch {} }
-  await sleep(200);
-  if (dbpath) fs.rmSync(dbpath, { recursive: true, force: true });
+  try {
+    if (server) {
+      await new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+      });
+    }
+  } finally {
+    try {
+      if (mongoose.connection.readyState) await mongoose.disconnect();
+    } finally {
+      try {
+        await stopMongo();
+      } finally {
+        for (const file of uploadedFiles) fs.rmSync(file, { force: true });
+        if (dbpath) fs.rmSync(dbpath, { recursive: true, force: true });
+      }
+    }
+  }
 });
 
 test('health and readiness endpoints report database state', async () => {
