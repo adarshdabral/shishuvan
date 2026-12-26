@@ -24,8 +24,6 @@ jobs:
       MONGODB_URI: mongodb://127.0.0.1:27017/shishuvan_ci
       TEST_MONGODB_URI: mongodb://127.0.0.1:27017/shishuvan_ci
       CLIENT_URL: http://localhost:3000
-      JWT_ACCESS_SECRET: ci-access-secret-not-default-1234567890
-      JWT_REFRESH_SECRET: ci-refresh-secret-not-default-1234567890
       COOKIE_SECURE: 'false'
       CASHFREE_ENABLED: 'false'
       NEXT_PUBLIC_API_URL: /api
@@ -84,6 +82,5 @@ jobs:
           cd ../frontend && npm audit --omit=dev --audit-level=high || true
 
       - name: Secret scan (tracked files)
-        run: |
-          ! git ls-files | grep -E '(^|/)\.env($|\.|/)|\.pem$|\.key$'
-          ! git grep -nE '(CASHFREE_SECRET_KEY|JWT_ACCESS_SECRET|JWT_REFRESH_SECRET)\s*=\s*[^"'\''$][^"'\''[:space:]]+' -- ':!*.example' ':!*.md' ':!backend/scripts/checkProd.js' ':!backend/tests/*' ':!frontend/tests/*'
+        working-directory: backend
+        run: npm run check:secrets

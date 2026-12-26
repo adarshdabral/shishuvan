@@ -9,6 +9,7 @@
  * Prints E2E_BACKEND_READY when the API is ready and keeps running.
  */
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,8 +25,8 @@ process.env.NODE_ENV = 'test';
 process.env.PORT = String(API_PORT);
 process.env.MONGODB_URI = DB_URI;
 process.env.CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
-process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'e2e-access-secret-not-default-123456';
-process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'e2e-refresh-secret-not-default-123456';
+process.env.JWT_ACCESS_SECRET = randomBytes(32).toString('hex');
+process.env.JWT_REFRESH_SECRET = randomBytes(32).toString('hex');
 process.env.COOKIE_SECURE = 'false';
 process.env.CASHFREE_ENABLED = 'false';
 

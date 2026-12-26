@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,8 +18,8 @@ const managesMongo = !TEST_DB_URI;
 process.env.NODE_ENV = 'test';
 process.env.MONGODB_URI = DB_URI;
 process.env.CLIENT_URL = 'http://localhost:3000';
-process.env.JWT_ACCESS_SECRET = 'integration-test-access-secret-not-default';
-process.env.JWT_REFRESH_SECRET = 'integration-test-refresh-secret-not-default';
+process.env.JWT_ACCESS_SECRET = randomBytes(32).toString('hex');
+process.env.JWT_REFRESH_SECRET = randomBytes(32).toString('hex');
 process.env.COOKIE_SECURE = 'false';
 process.env.CASHFREE_ENABLED = 'false';
 

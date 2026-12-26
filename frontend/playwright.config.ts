@@ -27,8 +27,6 @@ export default defineConfig({
         PORT: '5001',
         CLIENT_URL: baseURL,
         ...(process.env.MONGODB_URI ? { MONGODB_URI: process.env.MONGODB_URI } : { E2E_DB_PORT: '27098' }),
-        JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || 'e2e-access-secret-not-default-123456',
-        JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || 'e2e-refresh-secret-not-default-123456',
         COOKIE_SECURE: 'false',
         CASHFREE_ENABLED: 'false',
       },
