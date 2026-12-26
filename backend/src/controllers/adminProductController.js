@@ -11,6 +11,16 @@ import { HttpError } from '../utils/httpError.js';
 
 function slugify(s) { return String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
 
+const imageUrlSchema = z.string().refine((value) => {
+  if (/^\/uploads\/[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(value)) return true;
+  try {
+    const protocol = new URL(value).protocol;
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}, 'Invalid url');
+
 export async function listCategories(_req, res) {
   const categories = await Category.find().sort({ sortOrder: 1, name: 1 });
   res.json({ success: true, categories });
@@ -76,7 +86,7 @@ export async function createProduct(req, res) {
     shortDescription: z.string().optional().default(''),
     category: z.string().min(1),
     gender: z.enum(['boys','girls','unisex']).default('unisex'),
-    images: z.array(z.object({ url: z.string().url(), alt: z.string().optional().default(''), isPrimary: z.boolean().optional().default(false), sortOrder: z.number().optional().default(0) })).optional().default([]),
+    images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default(''), isPrimary: z.boolean().optional().default(false), sortOrder: z.number().optional().default(0) })).optional().default([]),
     specifications: z.array(z.object({ key: z.string(), value: z.string() })).optional().default([]),
     tags: z.array(z.string()).optional().default([]),
     isActive: z.boolean().optional().default(true),
@@ -103,7 +113,7 @@ export async function updateProduct(req, res) {
     shortDescription: z.string().optional(),
     category: z.string().optional(),
     gender: z.enum(['boys','girls','unisex']).optional(),
-    images: z.array(z.object({ url: z.string().url(), alt: z.string().optional().default(''), isPrimary: z.boolean().optional().default(false), sortOrder: z.number().optional().default(0) })).optional(),
+    images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default(''), isPrimary: z.boolean().optional().default(false), sortOrder: z.number().optional().default(0) })).optional(),
     specifications: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
     tags: z.array(z.string()).optional(),
     isActive: z.boolean().optional(),
@@ -149,7 +159,7 @@ export async function createVariant(req, res) {
     stock: z.number().int().min(0).default(0),
     lowStockThreshold: z.number().int().min(0).default(5),
     attributes: z.array(z.object({ key: z.string(), value: z.string() })).optional().default([]),
-    images: z.array(z.object({ url: z.string().url(), alt: z.string().optional().default('') })).optional().default([]),
+    images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default('') })).optional().default([]),
     isActive: z.boolean().optional().default(true),
   });
   const data = schema.parse(req.body);
@@ -171,7 +181,7 @@ export async function updateVariant(req, res) {
     stock: z.number().int().min(0).optional(), // prefer inventory adjust endpoint, but allow direct edit
     lowStockThreshold: z.number().int().min(0).optional(),
     attributes: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
-    images: z.array(z.object({ url: z.string().url(), alt: z.string().optional().default('') })).optional(),
+    images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default('') })).optional(),
     isActive: z.boolean().optional(),
   });
   const data = schema.parse(req.body);

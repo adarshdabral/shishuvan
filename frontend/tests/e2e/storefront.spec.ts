@@ -255,6 +255,54 @@ test.describe('authentication routing', () => {
       ]);
     }
   });
+
+  test('admin can create a product with its uploaded same-origin image', async ({ page }) => {
+    await login(page, ADMIN, '/admin/products');
+    await page.goto('/admin/products');
+    await page.waitForLoadState('networkidle');
+
+    let uploadedFilename: string | undefined;
+    try {
+      const uploadResponsePromise = page.waitForResponse(response => (
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/admin/uploads/image'
+      ));
+      await page.locator('input[type="file"]').first().setInputFiles({
+        name: 'product-image.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
+          'base64'
+        ),
+      });
+      const uploadResponse = await uploadResponsePromise;
+      expect(uploadResponse.status()).toBe(201);
+      const uploadPayload = await uploadResponse.json();
+      uploadedFilename = uploadPayload.file.filename;
+      await expect(page.getByText('Image uploaded. URL filled in.')).toBeVisible();
+      await expect(page.locator('#ap-img')).toHaveValue(/^\/uploads\/[^/]+$/);
+
+      await page.locator('#ap-name').fill('E2E Product With Uploaded Image');
+      await page.locator('#ap-cat').selectOption({ label: 'Baby Clothing' });
+      const createResponsePromise = page.waitForResponse(response => (
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/admin/products'
+      ));
+      await page.getByRole('button', { name: 'Create product' }).click();
+      const createResponse = await createResponsePromise;
+      const createPayload = await createResponse.json();
+      expect(createResponse.status(), JSON.stringify(createPayload)).toBe(201);
+      expect(createPayload.product.images[0].url).toBe(uploadPayload.url);
+      await expect(page.getByText('Product created. Open it to add age variants.')).toBeVisible();
+    } finally {
+      if (uploadedFilename) {
+        await Promise.all([
+          rm(path.resolve(process.cwd(), 'uploads', uploadedFilename), { force: true }),
+          rm(path.resolve(process.cwd(), '../backend/uploads', uploadedFilename), { force: true }),
+        ]);
+      }
+    }
+  });
 });
 
 test.describe('CMS edit reflects on homepage', () => {

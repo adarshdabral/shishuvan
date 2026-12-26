@@ -27,7 +27,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 let mongod, server, base, dbpath, models, DEFAULT_HOME_CONTENT;
 let mongodSpawnError, mongodExit;
 let adminCookie = '', customerCookie = '';
-let productId, variantId, orderId;
+let categoryId, productId, variantId, orderId;
 const uploadedFiles = [];
 
 async function req(urlPath, { method = 'GET', json, cookie, headers = {}, body } = {}) {
@@ -107,6 +107,7 @@ before(async () => {
     User.create({ name: 'Test Customer', username: 'custtest', email: 'customer@test.local', password: 'CustomerPass123!', role: 'customer', isActive: true }),
   ]);
   const cat = await Category.create({ name: 'Baby Clothing', slug: 'baby-clothing', isActive: true });
+  categoryId = cat._id.toString();
   const product = await Product.create({
     name: 'Integration Romper', slug: 'integration-romper', category: cat._id,
     shortDescription: 'Soft cotton romper', isActive: true, isFeatured: true,
@@ -306,6 +307,61 @@ test('upload validates magic bytes and serves immutable cache headers', async ()
   assert.equal(ok.data.url, imgPath);
   assert.equal(ok.data.file.url, imgPath);
   uploadedFiles.push(path.resolve(process.cwd(), 'uploads', ok.data.file.filename));
+
+  const product = await req('/api/admin/products', {
+    method: 'POST',
+    cookie: adminCookie,
+    json: {
+      name: 'Product with uploaded image',
+      category: categoryId,
+      images: [
+        { url: imgPath, alt: 'Uploaded image', isPrimary: true },
+        { url: 'https://images.example.test/product.png', alt: 'Remote image' },
+      ],
+    },
+  });
+  assert.equal(product.status, 201, JSON.stringify(product.data));
+  assert.equal(product.data.product.images[0].url, imgPath);
+
+  const updatedProduct = await req(`/api/admin/products/${product.data.product._id}`, {
+    method: 'PUT',
+    cookie: adminCookie,
+    json: { images: [{ url: imgPath, alt: 'Updated uploaded image' }] },
+  });
+  assert.equal(updatedProduct.status, 200, JSON.stringify(updatedProduct.data));
+  assert.equal(updatedProduct.data.product.images[0].url, imgPath);
+
+  const variant = await req(`/api/admin/products/${product.data.product._id}/variants`, {
+    method: 'POST',
+    cookie: adminCookie,
+    json: {
+      sku: 'UPLOADED-IMAGE-SKU',
+      ageGroupLabel: '1-2 years',
+      minAgeMonths: 12,
+      maxAgeMonths: 24,
+      price: 1200,
+      images: [{ url: imgPath, alt: 'Variant image' }],
+    },
+  });
+  assert.equal(variant.status, 201, JSON.stringify(variant.data));
+
+  const updatedVariant = await req(`/api/admin/variants/${variant.data.variant._id}`, {
+    method: 'PUT',
+    cookie: adminCookie,
+    json: { images: [{ url: imgPath, alt: 'Updated variant image' }] },
+  });
+  assert.equal(updatedVariant.status, 200, JSON.stringify(updatedVariant.data));
+
+  const unsafeImage = await req('/api/admin/products', {
+    method: 'POST',
+    cookie: adminCookie,
+    json: {
+      name: 'Product with unsafe image URL',
+      category: categoryId,
+      images: [{ url: 'javascript:alert(1)' }],
+    },
+  });
+  assert.equal(unsafeImage.status, 400);
 
   const served = await req(imgPath);
   assert.equal(served.status, 200);
