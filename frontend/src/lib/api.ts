@@ -1,10 +1,32 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api';
-export const API_ORIGIN = API_URL.replace(/\/api\/?$/, '');
+const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || '/api';
+export const API_URL = rawApiUrl.startsWith('http') || rawApiUrl.startsWith('/') ? rawApiUrl : '/api';
+export const API_ORIGIN = API_URL.startsWith('http') ? API_URL.replace(/\/api\/?$/, '') : '';
 
-type Options = RequestInit & { json?: any };
+type Options = RequestInit & { json?: any; _retry?: boolean };
+
+let refreshPromise: Promise<boolean> | null = null;
+
+async function refreshSession(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = fetch(`${API_URL}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => { refreshPromise = null; });
+  }
+  return refreshPromise;
+}
+
+function shouldAttemptRefresh(path: string) {
+  return !path.startsWith('/auth/');
+}
 
 export async function api<T = any>(path: string, options: Options = {}): Promise<T> {
-  const { json, headers, ...rest } = options;
+  const { json, headers, _retry, ...rest } = options;
   const res = await fetch(`${API_URL}${path}`, {
     ...rest,
     credentials: 'include',
@@ -17,6 +39,10 @@ export async function api<T = any>(path: string, options: Options = {}): Promise
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && !_retry && shouldAttemptRefresh(path)) {
+      const refreshed = await refreshSession();
+      if (refreshed) return api<T>(path, { ...options, _retry: true });
+    }
     const err: any = new Error(data?.message || 'Request failed');
     err.status = res.status;
     err.data = data;

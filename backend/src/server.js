@@ -23,12 +23,15 @@ export const app = express();
 app.set('trust proxy', 1);
 app.use(helmet());
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
+const allowedOrigins = new Set(env.clientUrls);
 app.use(cors({
-    origin: [
-        "http://localhost:3000",
-        "https://shishuvanstore.vercel.app"
-    ],
-    credentials: true
+  origin(origin, callback) {
+    // Allow non-browser/server-to-server requests with no Origin header.
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.has(origin)) return callback(null, true);
+    return callback(null, false);
+  },
+  credentials: true,
 }));
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
@@ -44,16 +47,18 @@ app.use('/uploads', (req, res, next) => {
 }, express.static(uploadsDir, { dotfiles: 'deny', fallthrough: false }));
 
 // Baseline protection for the whole API; auth and coupon endpoints get tighter limits.
+// Automated E2E runs make many requests from one IP, so relax limits only in test mode.
+const isTest = env.nodeEnv === 'test';
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 300,
+  limit: isTest ? 10_000 : 300,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => req.path === '/api/health',
+  skip: (req) => req.path === '/api/health' || req.path === '/api/health/ready',
 });
 app.use('/api', apiLimiter);
 
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, standardHeaders: true, legacyHeaders: false });
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: isTest ? 1000 : 100, standardHeaders: true, legacyHeaders: false });
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/refresh', authLimiter);

@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const baseURL = process.env.E2E_BASE_URL || 'http://localhost:3000';
-const apiURL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api';
+const apiURL = process.env.NEXT_PUBLIC_API_URL || '/api';
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -41,6 +41,7 @@ export default defineConfig({
       env: {
         ...process.env,
         NEXT_PUBLIC_API_URL: apiURL,
+        BACKEND_ORIGIN: process.env.BACKEND_ORIGIN || 'http://localhost:5001',
       },
     },
   ],

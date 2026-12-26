@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { AdminShell } from '@/components/AdminShell';
 import { Icon } from '@/components/ui';
 import { api, uploadFile } from '@/lib/api';
@@ -43,12 +43,13 @@ function isValidLink(v: string) {
 function TextField({ label, value, onChange, multiline, hint, type = 'text' }: {
   label: string; value: string; onChange: (v: string) => void; multiline?: boolean; hint?: string; type?: string;
 }) {
+  const id = useId();
   return (
     <div>
-      <label className="label">{label}</label>
+      <label className="label" htmlFor={id}>{label}</label>
       {multiline
-        ? <textarea className="textarea" value={value || ''} onChange={e => onChange(e.target.value)} />
-        : <input className="input" type={type} value={value || ''} onChange={e => onChange(e.target.value)} />}
+        ? <textarea id={id} className="textarea" value={value || ''} onChange={e => onChange(e.target.value)} />
+        : <input id={id} className="input" type={type} value={value || ''} onChange={e => onChange(e.target.value)} />}
       {hint && <small className="subtle" style={{ display: 'block', marginTop: 4 }}>{hint}</small>}
     </div>
   );
@@ -57,11 +58,12 @@ function TextField({ label, value, onChange, multiline, hint, type = 'text' }: {
 function LinkField({ label, value, onChange, hint }: {
   label: string; value: string; onChange: (v: string) => void; hint?: string;
 }) {
+  const id = useId();
   const invalid = !isValidLink(value || '');
   return (
     <div>
-      <label className="label">{label}</label>
-      <input className="input" style={invalid ? { borderColor: '#dc2626' } : undefined}
+      <label className="label" htmlFor={id}>{label}</label>
+      <input id={id} className="input" style={invalid ? { borderColor: '#dc2626' } : undefined}
         value={value || ''} onChange={e => onChange(e.target.value)}
         placeholder="/shop, #growing or https://..." />
       {invalid ? <small style={{ color: '#dc2626' }}>Use a site-relative path, #anchor, or https:// URL.</small>
@@ -84,11 +86,12 @@ function ImageField({ label, value, onChange, hint, onError }: {
     } catch (e: any) { onError(e.message || 'Upload failed'); }
     finally { setUploading(false); }
   };
+  const id = useId();
   return (
     <div>
-      <label className="label">{label}</label>
+      <label className="label" htmlFor={id}>{label}</label>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-        <input className="input" style={{ flex: 1, minWidth: 220, borderColor: invalid ? '#dc2626' : undefined }}
+        <input id={id} className="input" style={{ flex: 1, minWidth: 220, borderColor: invalid ? '#dc2626' : undefined }}
           value={value || ''} onChange={e => onChange(e.target.value)} placeholder="/images/... or https://..." />
         <label className="admin-upload">
           {uploading ? 'Uploading…' : 'Upload image'}
@@ -203,8 +206,9 @@ export default function AdminHomeEditor() {
               if (v && !isHttps(v)) links.push(`${k}: must be https://`);
             } else if (!isValidLink(v)) links.push(`${k}: "${v}" is not a safe link`);
           }
-          if (k.includes('img') || k.includes('image') || k === 'inset' || k === 'avatarUrl') {
-            if (v && !isValidImage(v)) links.push(`${k}: must be a site path or https:// URL`);
+          // Only URL-valued image fields; alt text (imageAlt/insetAlt) is plain copy.
+          if ((k === 'image' || k === 'insetImage' || k === 'img' || k === 'inset' || k === 'avatarUrl') && v) {
+            if (!isValidImage(v)) links.push(`${k}: must be a site path or https:// URL`);
           }
         } else collect(v);
       }
@@ -463,7 +467,7 @@ export default function AdminHomeEditor() {
     <AdminShell title="Homepage Editor">
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
         <p className="muted" style={{ margin: 0 }}>Edit every headline, image, link and scroll chapter on the homepage. Revision #{revision}.</p>
-        <div className="inline-actions">
+        <div className="admin-toolbar-actions">
           <button type="button" className="btn btn-outline btn-sm" onClick={() => load()}>Reload</button>
           <button type="button" className="btn btn-outline btn-sm" onClick={reset} disabled={saving}>Reset to defaults</button>
           <Link href="/" className="btn btn-outline btn-sm">View storefront <Icon name="arrow" size={15} /></Link>

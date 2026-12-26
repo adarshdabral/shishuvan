@@ -31,9 +31,10 @@ fail(
   'JWT secrets should be at least 32 characters of random data',
 );
 
+const clientUrl = (process.env.CLIENT_URL || '').split(',')[0].trim();
 let parsedClient;
-try { parsedClient = new URL(process.env.CLIENT_URL || ''); } catch { /* reported below */ }
-fail(parsedClient?.protocol === 'https:', 'CLIENT_URL must be an https:// URL');
+try { parsedClient = new URL(clientUrl); } catch { /* reported below */ }
+fail(parsedClient?.protocol === 'https:', 'CLIENT_URL must be an https:// URL (use the exact production frontend origin)');
 fail(Boolean(parsedClient?.hostname), 'CLIENT_URL must include a hostname (never "*")');
 
 const mongoUri = process.env.MONGODB_URI || '';

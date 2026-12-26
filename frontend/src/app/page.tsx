@@ -54,9 +54,9 @@ function Heading({ group }: { group: HeadingGroup }) {
     <>
       {group.eyebrow && <p className="eyebrow">{group.eyebrow}</p>}
       <h2>
-        {group.headingBefore}
+        {group.headingBefore}{' '}
         {group.headingAccent && <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>{group.headingAccent}</span>}
-        {group.headingAfter}
+        {group.headingAfter && <> {group.headingAfter}</>}
       </h2>
     </>
   );

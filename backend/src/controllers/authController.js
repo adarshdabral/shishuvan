@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import crypto from 'crypto';
 import { User } from '../models/User.js';
 import { RefreshToken } from '../models/RefreshToken.js';
 import { HttpError } from '../utils/httpError.js';
@@ -29,6 +30,32 @@ function cookieOptions(maxAgeMs) {
   };
 }
 
+// Non-sensitive hint lets the browser skip /auth/me + /auth/refresh on anonymous visits.
+// It contains no credentials; the server always verifies the HttpOnly JWT cookies.
+const SESSION_HINT_COOKIE = 'shishuvan_session';
+
+function sessionHintOptions(maxAgeMs) {
+  return {
+    httpOnly: false,
+    secure: env.cookieSecure,
+    sameSite: env.cookieSameSite,
+    maxAge: maxAgeMs,
+    path: '/',
+  };
+}
+
+function clearAuthCookies(res) {
+  const base = {
+    httpOnly: true,
+    secure: env.cookieSecure,
+    sameSite: env.cookieSameSite,
+    path: '/',
+  };
+  res.clearCookie('accessToken', base);
+  res.clearCookie('refreshToken', base);
+  res.clearCookie(SESSION_HINT_COOKIE, { ...base, httpOnly: false });
+}
+
 function parseExpiryMs(str) {
   // supports simple formats like 15m, 7d, 1h
   const m = String(str).match(/^(\d+)([smhd])$/);
@@ -39,10 +66,20 @@ function parseExpiryMs(str) {
   return n * mult;
 }
 
+function tokenPayload(user) {
+  return {
+    sub: user._id.toString(),
+    role: user.role,
+    tv: user.tokenVersion,
+    jti: crypto.randomUUID(),
+  };
+}
+
 async function issueTokens(user, req, res) {
-  const payload = { sub: user._id.toString(), role: user.role, tv: user.tokenVersion };
+  const payload = tokenPayload(user);
+  const refreshPayload = tokenPayload(user);
   const accessToken = signAccessToken(payload);
-  const refreshToken = signRefreshToken(payload);
+  const refreshToken = signRefreshToken(refreshPayload);
   const refreshHash = hashToken(refreshToken);
   const expiresAt = new Date(Date.now() + parseExpiryMs(env.jwtRefreshExpiresIn));
   await RefreshToken.create({
@@ -53,6 +90,7 @@ async function issueTokens(user, req, res) {
   });
   res.cookie('accessToken', accessToken, cookieOptions(parseExpiryMs(env.jwtAccessExpiresIn)));
   res.cookie('refreshToken', refreshToken, cookieOptions(parseExpiryMs(env.jwtRefreshExpiresIn)));
+  res.cookie(SESSION_HINT_COOKIE, '1', sessionHintOptions(parseExpiryMs(env.jwtRefreshExpiresIn)));
 }
 
 export async function register(req, res) {
@@ -122,19 +160,20 @@ export async function refresh(req, res) {
   }
   // rotate refresh token
   stored.revokedAt = new Date();
-  const payload = { sub: user._id.toString(), role: user.role, tv: user.tokenVersion };
-  const newRefresh = signRefreshToken(payload);
+  const refreshPayload = tokenPayload(user);
+  const newRefresh = signRefreshToken(refreshPayload);
   stored.replacedByTokenHash = hashToken(newRefresh);
   await stored.save();
-  const newStored = await RefreshToken.create({
+  await RefreshToken.create({
     user: user._id,
     tokenHash: hashToken(newRefresh),
     expiresAt: new Date(Date.now() + parseExpiryMs(env.jwtRefreshExpiresIn)),
     createdByIp: req.ip,
   });
-  const accessToken = signAccessToken(payload);
+  const accessToken = signAccessToken(tokenPayload(user));
   res.cookie('accessToken', accessToken, cookieOptions(parseExpiryMs(env.jwtAccessExpiresIn)));
   res.cookie('refreshToken', newRefresh, cookieOptions(parseExpiryMs(env.jwtRefreshExpiresIn)));
+  res.cookie(SESSION_HINT_COOKIE, '1', sessionHintOptions(parseExpiryMs(env.jwtRefreshExpiresIn)));
   res.json({ success: true, user: user.toSafeObject() });
 }
 
@@ -144,8 +183,7 @@ export async function logout(req, res) {
     const tokenHash = hashToken(token);
     await RefreshToken.findOneAndUpdate({ tokenHash }, { revokedAt: new Date() });
   }
-  res.clearCookie('accessToken', { path: '/' });
-  res.clearCookie('refreshToken', { path: '/' });
+  clearAuthCookies(res);
   res.json({ success: true, message: 'Logged out' });
 }
 
@@ -153,7 +191,6 @@ export async function logoutAll(req, res) {
   // increment tokenVersion to invalidate all access tokens; revoke refresh tokens
   await User.findByIdAndUpdate(req.user._id, { $inc: { tokenVersion: 1 } });
   await RefreshToken.updateMany({ user: req.user._id, revokedAt: null }, { revokedAt: new Date() });
-  res.clearCookie('accessToken', { path: '/' });
-  res.clearCookie('refreshToken', { path: '/' });
+  clearAuthCookies(res);
   res.json({ success: true, message: 'Logged out from all sessions' });
 }

@@ -124,9 +124,9 @@ function EditableHeading({ group, className }: { group: HeadingGroup; className?
     <>
       {group.eyebrow && <p className="eyebrow">{group.eyebrow}</p>}
       <h2 className={className}>
-        {group.headingBefore}
+        {group.headingBefore}{' '}
         {group.headingAccent && <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>{group.headingAccent}</span>}
-        {group.headingAfter}
+        {group.headingAfter && <> {group.headingAfter}</>}
       </h2>
     </>
   );
@@ -470,7 +470,7 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
           </div>
           <div>
             {c.eyebrow && <p className="eyebrow" style={{ color: 'var(--accent)' }}>{c.eyebrow}</p>}
-            <h2>{c.headingBefore}<span className="editorial" style={{ color: 'var(--accent)' }}>{c.headingAccent}</span>{c.headingAfter}</h2>
+            <h2>{c.headingBefore}{' '}<span className="editorial" style={{ color: 'var(--accent)' }}>{c.headingAccent}</span>{c.headingAfter && <> {c.headingAfter}</>}</h2>
             <p>{c.copy}</p>
             {actions(true)}
           </div>
@@ -492,7 +492,7 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
           </div>
           <motion.div className="st-close-copy" style={{ y: copyY }}>
             {c.eyebrow && <p className="eyebrow" style={{ color: 'var(--accent)' }}>{c.eyebrow}</p>}
-            <h2>{c.headingBefore}<span className="editorial" style={{ color: 'var(--accent)' }}>{c.headingAccent}</span>{c.headingAfter}</h2>
+            <h2>{c.headingBefore}{' '}<span className="editorial" style={{ color: 'var(--accent)' }}>{c.headingAccent}</span>{c.headingAfter && <> {c.headingAfter}</>}</h2>
             <p>{c.copy}</p>
             <motion.div style={{ opacity: ctaOpacity, pointerEvents: ctaPointer }}>
               {actions()}

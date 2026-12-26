@@ -71,7 +71,8 @@ test.describe('storefront routes and quality', () => {
       await expect(page.locator('body')).toBeVisible();
       await expectNoHorizontalOverflow(page);
     }
-    // shop has a product link
+    // shop is gated to signed-in shoppers; authenticate before checking product links
+    await login(page, CUSTOMER, '/shop');
     await page.goto('/shop');
     const firstProduct = page.locator('a[href^="/product/"]').first();
     await expect(firstProduct).toBeVisible();
@@ -169,15 +170,15 @@ test.describe('commerce flow', () => {
     await page.goto('/checkout');
     await expect(page.getByRole('heading', { name: 'Checkout' })).toBeVisible();
     await page.getByLabel('Full name').fill('Test Parent');
-    await page.getByLabel('Phone').fill('9876543210');
-    await page.getByLabel('Email').fill('customer@shishuvanstore.com');
+    await page.getByLabel('Mobile number').fill('9876543210');
+    await page.getByLabel('Email', { exact: true }).fill('customer@shishuvanstore.com');
     await page.getByLabel('Address line 1').fill('12 Test Street');
     await page.getByLabel('City').fill('Mumbai');
     await page.getByLabel('State').fill('MH');
-    await page.getByLabel('Pincode').fill('400001');
+    await page.getByLabel('PIN code').fill('400001');
     await page.getByRole('button', { name: /Place order/i }).click();
 
     await expect(page.getByText('Order placed')).toBeVisible({ timeout: 20000 });
-    await expect(page.getByText(/KYC|not yet available|pending/i)).toBeVisible();
+    await expect(page.getByText(/KYC|not yet available|pending/i).first()).toBeVisible();
   });
 });

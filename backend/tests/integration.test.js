@@ -120,13 +120,27 @@ test('health and readiness endpoints report database state', async () => {
   assert.equal(ready.data.db, 'connected');
 });
 
-test('auth cookies are HttpOnly + SameSite and RBAC blocks unauthenticated/non-admin access', async () => {
+test('auth cookies are HttpOnly + SameSite, session persists/refreshes, and RBAC blocks unauthenticated/non-admin access', async () => {
   const adminLogin = await req('/api/auth/login', {
     method: 'POST', json: { identifier: 'admin@test.local', password: 'AdminPass123!' },
   });
   assert.equal(adminLogin.status, 200);
   assert.ok(adminLogin.setCookies.some(c => /accessToken=/.test(c) && /HttpOnly/i.test(c) && /SameSite=Lax/i.test(c)));
+  assert.ok(adminLogin.setCookies.some(c => /refreshToken=/.test(c) && /HttpOnly/i.test(c) && /SameSite=Lax/i.test(c)));
+  assert.ok(adminLogin.setCookies.some(c => /shishuvan_session=1/.test(c) && !/HttpOnly/i.test(c)));
   adminCookie = cookieHeader(adminLogin.setCookies);
+
+  const me = await req('/api/auth/me', { cookie: adminCookie });
+  assert.equal(me.status, 200);
+  assert.equal(me.data.user.email, 'admin@test.local');
+
+  const refreshed = await req('/api/auth/refresh', { method: 'POST', cookie: adminCookie });
+  assert.equal(refreshed.status, 200);
+  const rotatedCookie = cookieHeader(refreshed.setCookies);
+  assert.ok(rotatedCookie.includes('accessToken='));
+  const meAfterRefresh = await req('/api/auth/me', { cookie: rotatedCookie });
+  assert.equal(meAfterRefresh.status, 200);
+  adminCookie = rotatedCookie;
 
   const custLogin = await req('/api/auth/login', {
     method: 'POST', json: { identifier: 'customer@test.local', password: 'CustomerPass123!' },
@@ -138,6 +152,17 @@ test('auth cookies are HttpOnly + SameSite and RBAC blocks unauthenticated/non-a
   const forbidden = await req('/api/admin/home-content', { cookie: customerCookie });
   assert.equal(forbidden.status, 403);
   assert.equal((await req('/api/orders/checkout', { method: 'POST', cookie: adminCookie, json: {} })).status, 403);
+
+  // logout clears cookies (attributes must match so browser can actually clear them)
+  const logout = await req('/api/auth/logout', { method: 'POST', cookie: customerCookie });
+  assert.equal(logout.status, 200);
+  assert.ok(logout.setCookies.some(c => /accessToken=/.test(c) && /Max-Age=0|Expires=/i.test(c) && /SameSite=Lax/i.test(c)));
+  assert.ok(logout.setCookies.some(c => /shishuvan_session=/.test(c) && /Max-Age=0|Expires=/i.test(c)));
+  // re-login customer for remaining tests
+  const custLogin2 = await req('/api/auth/login', {
+    method: 'POST', json: { identifier: 'customer@test.local', password: 'CustomerPass123!' },
+  });
+  customerCookie = cookieHeader(custLogin2.setCookies);
 });
 
 test('landing contract is additive and serves default homepage content', async () => {
@@ -257,11 +282,15 @@ test('cart, coupon, server-side pricing, checkout stock reservation and payment 
   assert.ok(myOrders.data.orders.some(o => o._id === orderId));
 });
 
-test('security headers, CORS and 404 sanitization', async () => {
+test('security headers, CORS allowlist and 404 sanitization', async () => {
   const res = await req('/api/does-not-exist', { headers: { Origin: 'http://localhost:3000' } });
   assert.equal(res.status, 404);
   assert.equal(res.headers.get('access-control-allow-origin'), 'http://localhost:3000');
+  assert.equal(res.headers.get('access-control-allow-credentials'), 'true');
   assert.ok(res.headers.get('x-content-type-options'));
   assert.equal(res.data.success, false);
   assert.ok(!JSON.stringify(res.data).includes('at '));
+
+  const blocked = await req('/api/health', { headers: { Origin: 'https://evil.example.com' } });
+  assert.notEqual(blocked.headers.get('access-control-allow-origin'), 'https://evil.example.com');
 });

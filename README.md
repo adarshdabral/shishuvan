@@ -150,30 +150,47 @@ E2E coverage includes:
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on pushes/PRs: backend lint + tests, frontend typecheck/lint/build, Playwright desktop smoke, production dependency audit (reporting), and a tracked-file secret scan.
 
-## Render deployment (recommended)
+## Production deployment (Vercel + Render)
 
-### Backend (Web Service)
+Authentication uses the **same-origin API proxy** pattern (Option A): the browser calls `/api/*` on the Vercel frontend origin, and Next rewrites those requests to the Render backend. This keeps HttpOnly auth cookies first-party with `SameSite=Lax; Secure`, avoiding cross-site cookie blocking.
+
+### Backend (Render Web Service)
 - Root directory: `backend`
 - Build command: `npm install`
 - Start command: `npm start`
-- Environment variables: set values from `backend/.env.example` (never commit real secrets). Use strong random JWT secrets, `NODE_ENV=production`, `COOKIE_SECURE=true`, HTTPS `CLIENT_URL`, and a MongoDB Atlas URI.
+- Required environment variables:
+  - `NODE_ENV=production`
+  - `MONGODB_URI=<production MongoDB Atlas URI>`
+  - `CLIENT_URL=https://<exact-vercel-production-domain>` (used for the CORS allowlist; no trailing slash)
+  - `CLIENT_URLS=` optional comma-separated list if additional Vercel preview/custom origins must be allowed
+  - `JWT_ACCESS_SECRET=<long random value>` and `JWT_REFRESH_SECRET=<different long random value>`
+  - `COOKIE_SECURE=true`, `COOKIE_SAMESITE=lax`
+  - `CASHFREE_ENABLED=false` (until KYC approval)
+  - override `ADMIN_SEED_PASSWORD` / `CUSTOMER_SEED_PASSWORD` before seeding production
 
-### Frontend (Web Service)
-- Root directory: `frontend`
-- Build command: `npm install && npm run build`
-- Start command: `npm run start -- -p $PORT`
-- Environment variable: `NEXT_PUBLIC_API_URL=https://<your-backend>/api`
+### Frontend (Vercel)
+- Framework preset: Next.js
+- Build command: `npm run build`
+- Required environment variables:
+  - `NEXT_PUBLIC_API_URL=/api` (browser uses same-origin API proxy)
+  - `BACKEND_ORIGIN=https://shishuvan.onrender.com` (server-side rewrite target; not exposed to the browser)
+- Redeploy Vercel after changing `NEXT_PUBLIC_*` variables.
+
+### Local development
+- `frontend/.env.local`: `NEXT_PUBLIC_API_URL=/api`, `BACKEND_ORIGIN=http://localhost:5001` (or `NEXT_PUBLIC_API_URL=http://localhost:5001/api` for direct backend requests).
+- `backend/.env`: `CLIENT_URL=http://localhost:3000`, `NODE_ENV=development`, `COOKIE_SECURE=false`, `COOKIE_SAMESITE=lax`.
 
 After deploy:
 - run `npm run seed` once against the production DB (with production-safe env values and changed seed passwords),
-- run `npm run check:prod -- --url https://<your-backend>`,
-- verify `/`, `/shop`, `/product/:slug`, `/cart`, `/checkout`, `/admin/home`, and `/api/health/ready`.
+- run `npm run check:prod -- --url https://shishuvan.onrender.com`,
+- verify `/`, `/shop`, `/product/:slug`, `/cart`, `/checkout`, `/admin/home`, `/api/health/ready`, and login -> reload -> `/api/auth/me` 200 -> logout.
 
 ## Security notes
 
 - Never commit `.env` files or secrets.
 - JWT secrets must be long random values; seed passwords must be changed before production.
-- Auth cookies are HttpOnly; production uses secure cookies.
+- Auth cookies are HttpOnly; production uses secure cookies with SameSite=Lax for the same-origin proxy. Do not use SameSite=None without adding CSRF defenses.
+- CORS origins are driven by `CLIENT_URL` / `CLIENT_URLS` (exact allowlist, credentials enabled); never use `*`.
 - Uploads are MIME + magic-byte validated and served with nosniff/immutable headers.
 - CMS URLs are allowlisted to safe site-relative or `https://` targets.
 - Cashfree remains disabled until KYC/merchant approval is complete.

@@ -12,18 +12,44 @@ const required = (key, fallback = undefined) => {
   return val;
 };
 
+const normalizeSameSite = (value) => {
+  const v = String(value || 'lax').toLowerCase();
+  if (v === 'none' || v === 'strict' || v === 'lax') return v;
+  return 'lax';
+};
+
+const parseOrigins = (...values) => {
+  const origins = values
+    .flatMap((value) => String(value || '').split(','))
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return [...new Set(origins)];
+};
+
+const nodeEnv = process.env.NODE_ENV || 'development';
+const cookieSameSite = normalizeSameSite(process.env.COOKIE_SAMESITE || 'lax');
+const cookieSecure = process.env.COOKIE_SECURE === 'true' || nodeEnv === 'production';
+// Browsers reject SameSite=None cookies without Secure; force secure in that case.
+const safeCookieSecure = cookieSameSite === 'none' ? true : cookieSecure;
+const clientUrls = parseOrigins(
+  process.env.CLIENT_URLS,
+  process.env.CLIENT_URL,
+  nodeEnv !== 'production' ? 'http://localhost:3000' : ''
+);
+
 export const env = {
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv,
   port: Number(process.env.PORT || 5001),
   mongoUri: required('MONGODB_URI', 'mongodb://127.0.0.1:27017/shishuvan_store'),
-  clientUrl: required('CLIENT_URL', 'http://localhost:3000'),
+  clientUrl: clientUrls[0] || required('CLIENT_URL', 'http://localhost:3000'),
+  clientUrls,
   jwtAccessSecret: required('JWT_ACCESS_SECRET', 'dev-access-secret-change-me'),
   jwtRefreshSecret: required('JWT_REFRESH_SECRET', 'dev-refresh-secret-change-me'),
   jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
   // HTTPS is mandatory in production; never send auth cookies over plain HTTP.
-  cookieSecure: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
-  cookieSameSite: process.env.COOKIE_SAMESITE || 'lax',
+  cookieSecure: safeCookieSecure,
+  cookieSameSite,
   adminSeedUsername: process.env.ADMIN_SEED_USERNAME || 'admin',
   adminSeedEmail: process.env.ADMIN_SEED_EMAIL || 'admin@shishuvanstore.com',
   adminSeedPassword: process.env.ADMIN_SEED_PASSWORD || 'Admin@12345',

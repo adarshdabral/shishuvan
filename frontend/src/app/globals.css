@@ -476,6 +476,7 @@ p { margin: 0; }
 .admin-check { display: inline-flex; align-items: center; gap: 8px; font-size: .88rem; font-weight: 600; cursor: pointer; }
 .admin-check input { width: 18px; height: 18px; accent-color: var(--primary); }
 .inline-actions { display: inline-flex; align-items: center; gap: 12px; }
+.admin-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .inline-actions button { border: 0; background: none; padding: 2px 0; font-size: .84rem; font-weight: 600; color: rgb(var(--brand-700)); }
 .inline-actions button:hover { text-decoration: underline; }
 .inline-actions button.danger { color: var(--rose); }
