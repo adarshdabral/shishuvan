@@ -1,5 +1,6 @@
-const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || '/api';
-export const API_URL = rawApiUrl.startsWith('http') || rawApiUrl.startsWith('/') ? rawApiUrl : '/api';
+import { validateApiBaseUrl } from './apiConfig.mjs';
+
+export const API_URL = validateApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
 export const API_ORIGIN = API_URL.startsWith('http') ? API_URL.replace(/\/api\/?$/, '') : '';
 
 type Options = RequestInit & { json?: any; _retry?: boolean };

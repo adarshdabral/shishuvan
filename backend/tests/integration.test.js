@@ -303,6 +303,8 @@ test('upload validates magic bytes and serves immutable cache headers', async ()
   assert.equal(ok.status, 201);
   const imgPath = ok.data.file.path;
   assert.ok(imgPath.startsWith('/uploads/'));
+  assert.equal(ok.data.url, imgPath);
+  assert.equal(ok.data.file.url, imgPath);
   uploadedFiles.push(path.resolve(process.cwd(), 'uploads', ok.data.file.filename));
 
   const served = await req(imgPath);

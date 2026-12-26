@@ -179,7 +179,7 @@ Do not set `NEXT_PUBLIC_API_URL` to the Render URL in production. That makes bro
 - Redeploy Vercel after changing `NEXT_PUBLIC_*` variables.
 
 ### Local development
-- `frontend/.env.local`: `NEXT_PUBLIC_API_URL=/api`, `BACKEND_ORIGIN=http://localhost:5001` (or `NEXT_PUBLIC_API_URL=http://localhost:5001/api` for direct backend requests).
+- `frontend/.env.local`: `NEXT_PUBLIC_API_URL=/api`, `BACKEND_ORIGIN=http://localhost:5001`. Keep browser requests on `/api`; direct backend URLs bypass the same-origin proxy and do not support the production cookie model.
 - `backend/.env`: `CLIENT_URL=http://localhost:3000`, `NODE_ENV=development`, `COOKIE_SECURE=false`, `COOKIE_SAMESITE=lax`.
 
 After deploy:

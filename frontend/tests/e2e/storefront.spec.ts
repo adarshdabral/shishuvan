@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 
 const ADMIN = { identifier: process.env.E2E_ADMIN_EMAIL || 'admin@shishuvanstore.com', password: process.env.E2E_ADMIN_PASSWORD || 'Admin@12345' };
 const CUSTOMER = { identifier: process.env.E2E_CUSTOMER_EMAIL || 'customer@shishuvanstore.com', password: process.env.E2E_CUSTOMER_PASSWORD || 'Customer@12345' };
@@ -124,6 +126,13 @@ test.describe('authentication routing', () => {
     await expect(page.getByRole('navigation', { name: 'Admin navigation' })).toBeVisible();
 
     const frontendOrigin = new URL(page.url()).origin;
+    const sessionCookies = await page.context().cookies(frontendOrigin);
+    for (const cookieName of ['accessToken', 'refreshToken']) {
+      const cookie = sessionCookies.find(({ name }) => name === cookieName);
+      expect(cookie, `${cookieName} should be set through the same-origin proxy`).toBeDefined();
+      expect(cookie?.httpOnly).toBe(true);
+    }
+
     await page.context().addCookies([{
       name: 'accessToken',
       value: 'invalid.access.token',
@@ -139,6 +148,49 @@ test.describe('authentication routing', () => {
       await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
     ).status);
     expect(meStatus).toBe(200);
+    const refreshedCookies = await page.context().cookies(frontendOrigin);
+    expect(refreshedCookies.find(({ name }) => name === 'accessToken')?.value).not.toBe('invalid.access.token');
+  });
+
+  test('admin image upload uses the same-origin proxy and returns a usable image path', async ({ page }) => {
+    await login(page, ADMIN, '/admin/categories');
+    await page.goto('/admin/categories');
+
+    const uploadResponsePromise = page.waitForResponse(response => (
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/admin/uploads/image'
+    ));
+    await page.locator('input[type="file"]').first().setInputFiles({
+      name: 'proxy-upload.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
+        'base64'
+      ),
+    });
+
+    const response = await uploadResponsePromise;
+    expect(new URL(response.url()).origin).toBe(new URL(page.url()).origin);
+    expect(response.request().headers()['content-type']).toMatch(/^multipart\/form-data; boundary=/);
+
+    const responseText = await response.text();
+    expect(response.status(), responseText).toBe(201);
+    const payload = JSON.parse(responseText);
+    const filename = payload.file.filename as string;
+    try {
+      expect(payload.url).toBe(payload.file.path);
+      expect(payload.url).toMatch(/^\/uploads\/[^/]+$/);
+      await expect(page.getByText('Image uploaded.')).toBeVisible();
+      const imageStatus = await page.evaluate(async imagePath => (
+        await fetch(imagePath, { credentials: 'include' })
+      ).status, payload.url as string);
+      expect(imageStatus).toBe(200);
+    } finally {
+      await Promise.all([
+        rm(path.resolve(process.cwd(), 'uploads', filename), { force: true }),
+        rm(path.resolve(process.cwd(), '../backend/uploads', filename), { force: true }),
+      ]);
+    }
   });
 });
 

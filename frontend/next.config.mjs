@@ -1,9 +1,11 @@
 /** @type {import('next').NextConfig} */
-const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api';
-const backendOrigin = (
-  process.env.BACKEND_ORIGIN ||
-  (rawApiUrl.startsWith('http') ? rawApiUrl.replace(/\/api\/?$/, '') : 'http://localhost:5001')
-).replace(/\/$/, '');
+import { validateApiBaseUrl, validateBackendOrigin } from './src/lib/apiConfig.mjs';
+
+validateApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
+const backendOrigin = validateBackendOrigin(
+  process.env.BACKEND_ORIGIN,
+  process.env.VERCEL === '1'
+);
 
 const nextConfig = {
   async rewrites() {

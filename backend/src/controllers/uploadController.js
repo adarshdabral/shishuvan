@@ -26,19 +26,18 @@ export function ensureUploadsDir() {
   return dir;
 }
 
-export function fileToPublicUrl(req, filename) {
-  const base = `${req.protocol}://${req.get('host')}`;
-  return `${base}/uploads/${encodeURIComponent(filename)}`;
+export function fileToPublicUrl(filename) {
+  return `/uploads/${encodeURIComponent(filename)}`;
 }
 
-export async function uploadImage(req, res) {
-  const file = req.file;
+export async function uploadImage(_req, res) {
+  const file = _req.file;
   if (!file) throw new HttpError(400, 'Image file is required (field name: file)');
   if (!IMAGE_MIME.has(file.mimetype) || !hasValidImageSignature(file.path, file.mimetype)) {
     cleanup(file);
     throw new HttpError(400, 'Only valid image files are allowed (jpg, png, webp, gif, avif)');
   }
-  const url = fileToPublicUrl(req, file.filename);
+  const url = fileToPublicUrl(file.filename);
   res.status(201).json({
     success: true,
     file: {
@@ -47,14 +46,14 @@ export async function uploadImage(req, res) {
       mimeType: file.mimetype,
       size: file.size,
       url,
-      path: `/uploads/${file.filename}`,
+      path: url,
     },
     url,
   });
 }
 
-export async function uploadImages(req, res) {
-  const files = req.files || [];
+export async function uploadImages(_req, res) {
+  const files = _req.files || [];
   if (!files.length) throw new HttpError(400, 'At least one image file is required (field name: files)');
   const uploaded = [];
   for (const file of files) {
@@ -62,13 +61,14 @@ export async function uploadImages(req, res) {
       cleanup(file);
       throw new HttpError(400, `Invalid image file: ${file.originalname}. Only valid jpg, png, webp, gif, avif files are allowed.`);
     }
+    const url = fileToPublicUrl(file.filename);
     uploaded.push({
       filename: file.filename,
       originalName: file.originalname,
       mimeType: file.mimetype,
       size: file.size,
-      url: fileToPublicUrl(req, file.filename),
-      path: `/uploads/${file.filename}`,
+      url,
+      path: url,
     });
   }
   res.status(201).json({ success: true, files: uploaded });
