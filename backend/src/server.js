@@ -24,8 +24,11 @@ app.set('trust proxy', 1);
 app.use(helmet());
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 app.use(cors({
-  origin: env.clientUrl,
-  credentials: true,
+    origin: [
+        "http://localhost:3000",
+        "https://shishuvanstore.vercel.app"
+    ],
+    credentials: true
 }));
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
