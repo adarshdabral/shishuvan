@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth";
+import { SiteContentProvider } from "@/lib/siteContent";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { RevealObserver } from "@/components/ui";
@@ -39,10 +40,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <a className="skip-link" href="#content">Skip to content</a>
         <AuthProvider>
-          <RevealObserver />
-          <Header />
-          <main id="content" className="min-h-[60vh]">{children}</main>
-          <Footer />
+          <SiteContentProvider>
+            <RevealObserver />
+            <Header />
+            <main id="content" className="min-h-[60vh]">{children}</main>
+            <Footer />
+          </SiteContentProvider>
         </AuthProvider>
       </body>
     </html>

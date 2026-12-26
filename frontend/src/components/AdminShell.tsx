@@ -13,6 +13,7 @@ const links: { href: string; label: string; icon: IconName }[] = [
   { href: '/admin/customers', label: 'Customers', icon: 'users' },
   { href: '/admin/discounts', label: 'Discounts & Coupons', icon: 'tag' },
   { href: '/admin/settings', label: 'Settings', icon: 'settings' },
+  { href: '/admin/home', label: 'Homepage Editor', icon: 'home' },
   { href: '/admin/cms', label: 'Content (CMS)', icon: 'image' },
 ];
 

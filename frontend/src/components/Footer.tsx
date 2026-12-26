@@ -1,8 +1,11 @@
 'use client';
 import Link from 'next/link';
+import { useSiteContent } from '@/lib/siteContent';
 import { Icon } from './ui';
 
 export function Footer() {
+  const { home } = useSiteContent();
+  const links = home.siteLinks;
   return (
     <footer className="site-footer">
       <div className="wrap">
@@ -11,8 +14,10 @@ export function Footer() {
             <Link className="logo" href="/">Shishu<span>Van</span><i className="logo-star">✦</i></Link>
             <p>Soft fabrics, joyful prints and age-perfect fits for every little chapter — from first cuddles to big-kid adventures.</p>
             <div className="footer-social">
-              <a href="https://wa.me/919999999999" target="_blank" rel="noreferrer" aria-label="WhatsApp support"><Icon name="phone" size={18} /></a>
-              <a href="mailto:hello@shishuvanstore.com" aria-label="Email us"><Icon name="mail" size={18} /></a>
+              {links.whatsappUrl && <a href={links.whatsappUrl} target="_blank" rel="noreferrer" aria-label="WhatsApp support"><Icon name="phone" size={18} /></a>}
+              {links.email && <a href={`mailto:${links.email}`} aria-label="Email us"><Icon name="mail" size={18} /></a>}
+              {links.instagramUrl && <a href={links.instagramUrl} target="_blank" rel="noreferrer" aria-label="Instagram"><Icon name="sparkle" size={18} /></a>}
+              {links.facebookUrl && <a href={links.facebookUrl} target="_blank" rel="noreferrer" aria-label="Facebook"><Icon name="info" size={18} /></a>}
               <Link href="/account" aria-label="My account"><Icon name="user" size={18} /></Link>
             </div>
           </div>
@@ -38,8 +43,8 @@ export function Footer() {
           <div>
             <h3 className="footer-title">Help &amp; care</h3>
             <Link href="/#faqs">FAQs</Link>
-            <a href="https://wa.me/919999999999" target="_blank" rel="noreferrer">WhatsApp support</a>
-            <a href="mailto:hello@shishuvanstore.com">hello@shishuvanstore.com</a>
+            {links.whatsappUrl && <a href={links.whatsappUrl} target="_blank" rel="noreferrer">WhatsApp support</a>}
+            {links.email && <a href={`mailto:${links.email}`}>{links.email}</a>}
             <Link href="/account">My account &amp; orders</Link>
             <Link href="/login">Sign in</Link>
           </div>

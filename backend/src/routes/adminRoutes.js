@@ -19,6 +19,7 @@ import {
   listCoupons, createCoupon, updateCoupon, deleteCoupon, couponStats,
   listDiscounts, createDiscount, updateDiscount, deleteDiscount,
   listCms, createCms, updateCms, deleteCms,
+  getAdminHomeContent, updateAdminHomeContent, restoreAdminHomeContent,
   getSettings, updateSettings,
   listNotifications, markNotificationRead, markAllNotificationsRead
 } from '../controllers/adminOpsController.js';
@@ -121,6 +122,11 @@ router.get('/discounts', asyncHandler(listDiscounts));
 router.post('/discounts', asyncHandler(createDiscount));
 router.put('/discounts/:id', asyncHandler(updateDiscount));
 router.delete('/discounts/:id', asyncHandler(deleteDiscount));
+
+// Homepage content (singleton)
+router.get('/home-content', asyncHandler(getAdminHomeContent));
+router.put('/home-content', asyncHandler(updateAdminHomeContent));
+router.post('/home-content/reset', asyncHandler(restoreAdminHomeContent));
 
 // CMS
 router.get('/cms/:type', asyncHandler(listCms));

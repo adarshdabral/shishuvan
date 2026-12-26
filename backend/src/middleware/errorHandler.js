@@ -5,6 +5,7 @@ export function notFound(_req, _res, next) {
 }
 
 export function errorHandler(err, _req, res, _next) {
+  const isZod = err?.name === 'ZodError';
   const isMongooseValidation = err?.name === 'ValidationError';
   const isCast = err?.name === 'CastError';
   const isDup = err?.code === 11000;
@@ -12,6 +13,10 @@ export function errorHandler(err, _req, res, _next) {
   let status = err instanceof HttpError ? err.statusCode : 500;
   let message = err instanceof HttpError ? err.message : 'Internal server error';
   let details = err instanceof HttpError ? err.details : undefined;
+  if (!(err instanceof HttpError) && typeof err?.status === 'number' && err.status >= 400 && err.status < 500) {
+    status = err.status;
+    message = status === 404 ? 'Not found' : err.message || 'Request failed';
+  }
   if (isMulter) {
     status = 400;
     if (err.code === 'LIMIT_FILE_SIZE') message = 'Uploaded file is too large.';
@@ -23,7 +28,11 @@ export function errorHandler(err, _req, res, _next) {
     message = err.message;
   }
 
-  if (isMongooseValidation) {
+  if (isZod) {
+    status = 400;
+    message = 'Validation failed';
+    details = err.issues?.map(i => `${i.path.join('.') || 'body'}: ${i.message}`) || ['Invalid request'];
+  } else if (isMongooseValidation) {
     status = 400;
     message = 'Validation failed';
     details = Object.values(err.errors).map((e) => e.message);

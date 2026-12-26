@@ -36,3 +36,12 @@ const featuredProductSchema = new mongoose.Schema({
   isActive: { type: Boolean, default: true },
 }, { timestamps: true });
 export const FeaturedProduct = mongoose.model('FeaturedProduct', featuredProductSchema);
+
+// Singleton document for structured homepage content, validated with Zod in
+// services/homeContentService.js before any write.
+const homeContentSchema = new mongoose.Schema({
+  key: { type: String, required: true, unique: true, default: 'home', enum: ['home'] },
+  content: { type: mongoose.Schema.Types.Mixed, required: true },
+  revision: { type: Number, default: 1, min: 1 },
+}, { timestamps: true });
+export const HomeContent = mongoose.model('HomeContent', homeContentSchema);

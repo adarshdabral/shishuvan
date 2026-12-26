@@ -8,6 +8,7 @@ import { CarouselItem, FAQ, Testimonial, FeaturedProduct } from '../models/Conte
 import { HttpError } from '../utils/httpError.js';
 import { getActiveAutomaticDiscountForItem } from '../services/discountService.js';
 import { getStoreSettings, toPublicSettings } from '../services/settingsService.js';
+import { getPublicHomeContent } from '../services/homeContentService.js';
 
 function parseAgeGroup(label) {
   // Supports formats like "0-3 months", "3-6 months", "6-12 months", "1-2 years", "2-3 years", "5+ years"
@@ -186,14 +187,26 @@ export async function getLandingContent(_req, res) {
     const first = variants[0];
     let displayPrice = null;
     let displayAgeGroup = null;
+    let effectivePrice = null;
     if (first) {
       const pricing = await getActiveAutomaticDiscountForItem({ product: f.product, variant: first });
       displayPrice = pricing.unitPrice;
+      effectivePrice = pricing.unitPrice;
       displayAgeGroup = first.ageGroupLabel;
     }
-    return { ...f.toObject(), displayPrice, displayAgeGroup, variantCount: variants.length };
+    return {
+      ...f.toObject(),
+      displayPrice,
+      displayAgeGroup,
+      variantCount: variants.length,
+      product: {
+        ...f.product.toObject(),
+        displayVariant: first ? { ...first.toObject(), effectivePrice } : null,
+      },
+    };
   }));
-  res.json({ success: true, carousel, testimonials, faqs, featuredProducts: featuredWithPrice });
+  const home = await getPublicHomeContent();
+  res.json({ success: true, home, carousel, testimonials, faqs, featuredProducts: featuredWithPrice });
 }
 
 export async function getPublicSettings(_req, res) {

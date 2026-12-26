@@ -38,7 +38,7 @@ export default function AdminCmsPage() {
     setErr(''); setUploading(true);
     try {
       const res = await uploadFile('/admin/uploads/image', file);
-      onUrl(res.url);
+      onUrl(res.path || res.url);
       setMsg('Image uploaded.');
     } catch (e: any) { setErr(e.message || 'Upload failed'); }
     finally { setUploading(false); }
@@ -49,7 +49,7 @@ export default function AdminCmsPage() {
     setErr(''); setRowUploading(itemId + field);
     try {
       const res = await uploadFile('/admin/uploads/image', file);
-      setItems((prev) => prev.map(x => x._id === itemId ? { ...x, [field]: res.url } : x));
+      setItems((prev) => prev.map(x => x._id === itemId ? { ...x, [field]: res.path || res.url } : x));
       setMsg('Image uploaded. Click Save to persist.');
     } catch (e: any) { setErr(e.message || 'Upload failed'); }
     finally { setRowUploading(null); }

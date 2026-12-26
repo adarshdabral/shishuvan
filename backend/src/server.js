@@ -6,6 +6,8 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import fs from 'fs';
+import { fileURLToPath } from 'url';
+import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { connectDb } from './config/db.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
@@ -16,7 +18,7 @@ import orderRoutes from './routes/orderRoutes.js';
 import profileRoutes from './routes/profileRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 
-const app = express();
+export const app = express();
 
 app.set('trust proxy', 1);
 app.use(helmet());
@@ -30,7 +32,13 @@ app.use(cookieParser());
 
 const uploadsDir = path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
-app.use('/uploads', express.static(uploadsDir));
+app.use('/uploads', (req, res, next) => {
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.removeHeader('Content-Security-Policy');
+  next();
+}, express.static(uploadsDir, { dotfiles: 'deny', fallthrough: false }));
 
 // Baseline protection for the whole API; auth and coupon endpoints get tighter limits.
 const apiLimiter = rateLimit({
@@ -52,6 +60,14 @@ const couponLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardH
 app.use('/api/cart/coupon', couponLimiter);
 
 app.get('/api/health', (_req, res) => res.json({ success: true, status: 'ok', service: 'shishuvan-store-backend' }));
+app.get('/api/health/ready', (_req, res) => {
+  const dbReady = mongoose.connection.readyState === 1;
+  res.status(dbReady ? 200 : 503).json({
+    success: dbReady,
+    status: dbReady ? 'ready' : 'degraded',
+    db: dbReady ? 'connected' : 'disconnected',
+  });
+});
 
 app.use('/api/auth', authRoutes);
 app.use('/api/catalog', catalogRoutes);
@@ -63,14 +79,16 @@ app.use('/api/admin', adminRoutes);
 app.use(notFound);
 app.use(errorHandler);
 
-async function start() {
+export async function startServer() {
   await connectDb();
-  app.listen(env.port, () => {
+  return app.listen(env.port, () => {
     console.log(`Shishuvan Store API running on http://localhost:${env.port}`);
   });
 }
 
-start().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

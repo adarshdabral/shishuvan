@@ -1,13 +1,16 @@
 import dotenv from 'dotenv';
 dotenv.config();
 import mongoose from 'mongoose';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { connectDb } from '../config/db.js';
 import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import { Category } from '../models/Category.js';
 import { Product } from '../models/Product.js';
 import { ProductVariant } from '../models/ProductVariant.js';
-import { CarouselItem, FAQ, Testimonial, FeaturedProduct } from '../models/Content.js';
+import { CarouselItem, FAQ, Testimonial, FeaturedProduct, HomeContent } from '../models/Content.js';
+import { DEFAULT_HOME_CONTENT } from '../config/defaultHomeContent.js';
 import { Coupon } from '../models/Coupon.js';
 import { Settings, DEFAULT_STORE_SETTINGS } from '../models/Settings.js';
 
@@ -22,10 +25,10 @@ async function upsertUser({ name, username, email, password, role }) {
   return user;
 }
 
-async function run() {
-  if (env.nodeEnv === 'production') {
+export async function runSeed({ disconnect = true } = {}) {
+  if (env.nodeEnv === 'production' && process.env.ALLOW_SEED !== 'true') {
     console.log('Seed script is disabled in production. Set NODE_ENV=development to seed development data.');
-    process.exit(1);
+    return false;
   }
 
   await connectDb();
@@ -183,8 +186,8 @@ async function run() {
   const carouselCount = await CarouselItem.countDocuments();
   if (carouselCount === 0) {
     await CarouselItem.insertMany([
-      { title: 'Gentle care for every little stage', subtitle: 'Shop trusted baby essentials by age, need, and comfort.', imageUrl: 'https://images.unsplash.com/photo-1515488042361-ee00e0ddd4e4?auto=format&fit=crop&w=1600&q=80', ctaText: 'Shop Baby Essentials', ctaLink: '/shop', sortOrder: 0, isActive: true },
-      { title: 'Soft clothing, happy babies', subtitle: 'Age-wise fits that grow with your little one.', imageUrl: 'https://images.unsplash.com/photo-1522771930-78848d9293e8?auto=format&fit=crop&w=1600&q=80', ctaText: 'Explore Clothing', ctaLink: '/shop?category=baby-clothing', sortOrder: 1, isActive: true },
+      { title: 'Gentle care for every little stage', subtitle: 'Shop trusted baby essentials by age, need, and comfort.', imageUrl: '/images/ref/camp-0.png', ctaText: 'Shop Baby Essentials', ctaLink: '/shop', sortOrder: 0, isActive: true },
+      { title: 'Soft clothing, happy babies', subtitle: 'Age-wise fits that grow with your little one.', imageUrl: '/images/ref/camp-1.png', ctaText: 'Explore Clothing', ctaLink: '/shop?category=baby-clothing', sortOrder: 1, isActive: true },
     ]);
     console.log('Seed: created carousel items');
   }
@@ -206,6 +209,13 @@ async function run() {
       { customerName: 'Neha S.', title: 'Easy to shop', message: 'I loved how clearly the products were organized by age. Checkout was simple and the details were clear.', rating: 5, sortOrder: 1, isActive: true },
     ]);
     console.log('Seed: created testimonials');
+  }
+
+  // Homepage content singleton (idempotent; never overwrites admin edits)
+  const homeCount = await HomeContent.countDocuments({ key: 'home' });
+  if (homeCount === 0) {
+    await HomeContent.create({ key: 'home', content: DEFAULT_HOME_CONTENT, revision: 1 });
+    console.log('Seed: created default homepage content');
   }
 
   // Store settings for pre-checkout extras (idempotent)
@@ -232,10 +242,16 @@ async function run() {
   console.log(`Customer: ${env.customerSeedEmail} / ${env.customerSeedPassword}`);
   console.log('Change these before production deployment.');
 
-  await mongoose.disconnect();
+  if (disconnect) await mongoose.disconnect();
+  return true;
 }
 
-run().catch((err) => {
-  console.error('Seed failed:', err);
-  process.exit(1);
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  runSeed().then((ok) => {
+    process.exit(ok ? 0 : 1);
+  }).catch((err) => {
+    console.error('Seed failed:', err);
+    process.exit(1);
+  });
+}

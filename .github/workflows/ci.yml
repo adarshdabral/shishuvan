@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      MONGODB_URI: mongodb://127.0.0.1:27017/shishuvan_ci
+      CLIENT_URL: http://localhost:3000
+      JWT_ACCESS_SECRET: ci-access-secret-not-default-1234567890
+      JWT_REFRESH_SECRET: ci-refresh-secret-not-default-1234567890
+      COOKIE_SECURE: 'false'
+      CASHFREE_ENABLED: 'false'
+      NEXT_PUBLIC_API_URL: http://localhost:5001/api
+      E2E_BASE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Backend syntax/lint
+        working-directory: backend
+        run: npm run lint
+
+      - name: Backend tests
+        working-directory: backend
+        run: npm run test
+
+      - name: Frontend typecheck
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Frontend lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Frontend build
+        working-directory: frontend
+        run: npm run build
+
+      - name: Install Playwright browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E smoke (desktop)
+        working-directory: frontend
+        run: npx playwright test --project=desktop-chrome
+
+      - name: Dependency audit (production)
+        run: |
+          cd backend && npm audit --omit=dev --audit-level=high || true
+          cd ../frontend && npm audit --omit=dev --audit-level=high || true
+
+      - name: Secret scan (tracked files)
+        run: |
+          ! git ls-files | grep -E '(^|/)\.env($|\.|/)|\.pem$|\.key$'
+          ! git grep -nE '(CASHFREE_SECRET_KEY|JWT_ACCESS_SECRET|JWT_REFRESH_SECRET)\s*=\s*[^"'\''$][^"'\''[:space:]]+' -- ':!*.example' ':!*.md' ':!backend/scripts/checkProd.js' ':!backend/tests/*' ':!frontend/tests/*'

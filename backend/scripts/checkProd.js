@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+// Production readiness preflight. Never prints secret values.
+// Usage:
+//   node scripts/checkProd.js                       # environment/secret preflight
+//   node scripts/checkProd.js --url https://api...  # + live readiness & CMS checks
+
+import dotenv from 'dotenv';
+dotenv.config();
+
+const args = process.argv.slice(2);
+const urlFlag = args.indexOf('--url');
+const target = urlFlag >= 0 ? args[urlFlag + 1] : process.env.PREFLIGHT_URL || '';
+
+const errors = [];
+const warnings = [];
+const fail = (ok, message) => { if (!ok) errors.push(message); };
+const warn = (ok, message) => { if (!ok) warnings.push(message); };
+const isPlaceholder = (v) => !v || /change[-_]?me|example\.com|changeme|your[_-]|placeholder|dev[-_]secret/i.test(v);
+
+for (const key of ['MONGODB_URI', 'CLIENT_URL', 'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET']) {
+  fail(Boolean(process.env[key]), `Missing required environment variable: ${key}`);
+}
+fail(!isPlaceholder(process.env.JWT_ACCESS_SECRET), 'JWT_ACCESS_SECRET uses a default/placeholder value');
+fail(!isPlaceholder(process.env.JWT_REFRESH_SECRET), 'JWT_REFRESH_SECRET uses a default/placeholder value');
+fail(
+  process.env.JWT_ACCESS_SECRET !== process.env.JWT_REFRESH_SECRET,
+  'JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct',
+);
+fail(
+  (process.env.JWT_ACCESS_SECRET || '').length >= 32 && (process.env.JWT_REFRESH_SECRET || '').length >= 32,
+  'JWT secrets should be at least 32 characters of random data',
+);
+
+let parsedClient;
+try { parsedClient = new URL(process.env.CLIENT_URL || ''); } catch { /* reported below */ }
+fail(parsedClient?.protocol === 'https:', 'CLIENT_URL must be an https:// URL');
+fail(Boolean(parsedClient?.hostname), 'CLIENT_URL must include a hostname (never "*")');
+
+const mongoUri = process.env.MONGODB_URI || '';
+fail(mongoUri.startsWith('mongodb://') || mongoUri.startsWith('mongodb+srv://'), 'MONGODB_URI must be a mongodb:// or mongodb+srv:// URI');
+fail(!mongoUri.includes('localhost') && !mongoUri.includes('127.0.0.1'), 'MONGODB_URI must not point to localhost in production');
+
+const secureCookie = process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production';
+fail(secureCookie, 'COOKIE_SECURE=true is required so auth cookies only travel over HTTPS');
+fail(process.env.COOKIE_SAMESITE !== 'none' || secureCookie, 'COOKIE_SAMESITE=none requires secure cookies');
+
+// Cashfree stays disabled until KYC/merchant approval.
+fail(process.env.CASHFREE_ENABLED !== 'true', 'CASHFREE_ENABLED must stay false until KYC/merchant approval is complete');
+
+warn(process.env.NODE_ENV === 'production', 'NODE_ENV is not "production"');
+warn(
+  process.env.ADMIN_SEED_PASSWORD !== 'Admin@12345' && process.env.CUSTOMER_SEED_PASSWORD !== 'Customer@12345',
+  'Default seed passwords are configured. Override ADMIN_SEED_PASSWORD and CUSTOMER_SEED_PASSWORD before going live.',
+);
+
+async function checkLive() {
+  let base;
+  try { base = new URL(target).origin; } catch { errors.push(`Invalid --url: ${target}`); return; }
+  try {
+    const health = await fetch(`${base}/api/health/ready`, { signal: AbortSignal.timeout(8000) });
+    const body = await health.json().catch(() => ({}));
+    fail(health.status === 200 && body.db === 'connected', `/api/health/ready returned ${health.status} (db: ${body.db || 'unknown'})`);
+  } catch (e) {
+    errors.push(`Could not reach ${base}/api/health/ready: ${e.message}`);
+  }
+  try {
+    const landing = await fetch(`${base}/api/catalog/landing`, { signal: AbortSignal.timeout(8000) });
+    const body = await landing.json().catch(() => ({}));
+    fail(landing.status === 200 && body.success === true, `/api/catalog/landing returned ${landing.status}`);
+    fail(Boolean(body.home?.hero?.titleBefore && body.home?.brandStory?.chapters?.length), 'Homepage CMS content is not seeded');
+    fail(Array.isArray(body.featuredProducts), 'Landing contract missing featuredProducts');
+  } catch (e) {
+    errors.push(`Could not reach ${base}/api/catalog/landing: ${e.message}`);
+  }
+}
+
+if (target) await checkLive();
+
+for (const w of warnings) console.warn(`WARN: ${w}`);
+if (errors.length) {
+  for (const e of errors) console.error(`FAIL: ${e}`);
+  process.exit(1);
+}
+console.log(`PASS: production preflight OK${target ? ` (live checks against ${new URL(target).origin})` : ' (environment)'}`);

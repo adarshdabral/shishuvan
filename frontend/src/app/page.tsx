@@ -1,29 +1,13 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { api, formatINR } from '@/lib/api';
+import { DEFAULT_HOME_CONTENT, useSiteContent, type HeadingGroup } from '@/lib/siteContent';
 import { Icon, Toast, StarRow } from '@/components/ui';
 import { ProductCard } from '@/components/ProductCard';
 import { BrandStory, ClosingTransition, HeroVisualLayers, ProductShowcase } from '@/components/home/Scrollytelling';
-
-const STAGES = [
-  { name: 'Newborn', range: '0–3 months', sizes: '0–3M', ageParam: '0-3 months', quote: 'From the first cuddle…', text: 'Cloud-soft muslin, wrap closures that never disturb sleep, and not a single scratchy seam. Welcome home, little one.', img: '/images/ref/stage-0.webp', tint: '#FFF0F4' },
-  { name: 'Infants', range: '3–12 months', sizes: '3–12M', ageParam: '3-6 months', quote: 'To the first roll, reach & giggle…', text: 'Two-way zips for 3 a.m. changes, fold-over mittens and prints drawn to be stared at during tummy time.', img: '/images/ref/stage-1.webp', tint: '#F1EAFF' },
-  { name: 'Toddlers', range: '1–3 years', sizes: '1–3Y', ageParam: '1-2 years', quote: 'To the first little adventure…', text: 'Reinforced knees, grippy details and rompers built for puddles, parks and very serious expeditions to the garden gate.', img: '/images/ref/stage-2.webp', tint: '#E9F6EF' },
-  { name: 'Little Kids', range: '4–6 years', sizes: '4–6Y', ageParam: '3-4 years', quote: 'To twirls, tales & dress-up days…', text: 'Party dresses that survive the playground, capes on Tuesdays, and pockets — always, properly, pockets.', img: '/images/ref/stage-3.png', tint: '#FFF5E6' },
-  { name: 'Big Kids', range: '7–12 years', sizes: '7–12Y', ageParam: '6-12 months', quote: 'To discovering their own style…', text: 'They choose now. We just make sure the quality, comfort and confidence keep up with their opinions.', img: '/images/ref/stage-4.webp', tint: '#EAF2FF' },
-  { name: 'Teens', range: '13–16 years', sizes: '13–16Y', ageParam: '3-4 years', quote: 'Every age. Every moment. Every expression.', text: 'Streetwear silhouettes, editorial cuts and zero “kids’ department” energy. Fashion that takes them seriously.', img: '/images/ref/stage-5.webp', tint: '#F3E8FF' },
-];
-
-const CATEGORY_TILES = [
-  { name: 'Baby Clothing', slug: 'baby-clothing', desc: 'Soft layers for every wiggle', img: '/images/ref/col-newborn.webp', tone: 'lilac', size: 'big' },
-  { name: 'Baby Skincare', slug: 'baby-skincare', desc: 'Gentle everyday care', img: '/images/ref/prod-muslin.webp', tone: 'blush', size: 'small' },
-  { name: 'Feeding Essentials', slug: 'feeding-essentials', desc: 'Happy mealtimes, less mess', img: '/images/ref/prod-romper.webp', tone: 'milk', size: 'small' },
-  { name: 'Baby Accessories', slug: 'baby-accessories', desc: 'The little finishing touches', img: '/images/ref/col-everyday.webp', tone: 'lilac', size: 'wide' },
-];
 
 const FALLBACK_PRODUCTS = [
   { _id: 'f1', name: 'Starlight Muslin Wrap Set', slug: '', shortDescription: 'Newborn · GOTS cotton muslin', displayVariant: { price: 1490 }, images: [{ url: '/images/ref/prod-muslin.webp' }], variants: [{ ageGroupLabel: '0–3M' }, { ageGroupLabel: '3–6M' }], isFeatured: true },
@@ -32,16 +16,62 @@ const FALLBACK_PRODUCTS = [
   { _id: 'f4', name: 'Indigo Street Jacket', slug: '', shortDescription: 'Teens · oversized denim', displayVariant: { price: 3490 }, images: [{ url: '/images/ref/prod-jacket.webp' }], variants: [{ ageGroupLabel: '13Y' }, { ageGroupLabel: '15Y' }], isFeatured: true },
 ];
 
+const FALLBACK_TESTIMONIALS = [
+  { _id: 't1', customerName: 'Ananya Sharma', message: 'The age-wise options made it so easy to find the right fit for my baby. Everything feels incredibly soft.', rating: 5, title: 'Mom of a 2-year-old' },
+  { _id: 't2', customerName: 'Rhea Mehta', message: 'Beautiful prints, thoughtful packaging and the gift note was such a lovely touch for my niece’s birthday.', rating: 5, title: 'Aunt of a 6-month-old' },
+  { _id: 't3', customerName: 'Priya Nair', message: 'Finally, kidswear that feels special without being scratchy or overdone. We keep coming back.', rating: 5, title: 'Mom of two' },
+];
+
+const FALLBACK_FAQS = [
+  { _id: 'f1', question: 'How do I choose the right age variant?', answer: 'Use the age filter on the shop page or select the age option on a product page. Each variant shows its own price and availability.' },
+  { _id: 'f2', question: 'Are prices different for different age groups?', answer: 'Yes. Each age variant is a separate option with its own price, stock, and availability, so you always see the correct price for the age you choose.' },
+  { _id: 'f3', question: 'Do I need an account to shop?', answer: 'Yes. Please sign in or create an account to add items to your bag, checkout, and track your orders.' },
+];
+
+function safeHref(link: string | undefined, fallback = '/shop') {
+  if (!link) return fallback;
+  if (link.startsWith('/') && !link.startsWith('//') && !link.includes('..')) return link;
+  if (/^#[a-zA-Z0-9_-]+$/.test(link)) return link;
+  try {
+    const u = new URL(link);
+    if (u.protocol === 'https:') return u.toString();
+  } catch {}
+  return fallback;
+}
+
+function safeImage(url: string | undefined) {
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.includes('..')) return url;
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'https:') return u.toString();
+  } catch {}
+  return '';
+}
+
+function Heading({ group }: { group: HeadingGroup }) {
+  return (
+    <>
+      {group.eyebrow && <p className="eyebrow">{group.eyebrow}</p>}
+      <h2>
+        {group.headingBefore}
+        {group.headingAccent && <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>{group.headingAccent}</span>}
+        {group.headingAfter}
+      </h2>
+    </>
+  );
+}
+
 export default function HomePage() {
   const { user, loading } = useAuth();
+  const { home, carousel, featured, testimonials: cmsTestimonials, faqs: cmsFaqs } = useSiteContent();
   const router = useRouter();
   const [stage, setStage] = useState(0);
-  const [landing, setLanding] = useState<any>(null);
   const [products, setProducts] = useState<any[]>([]);
   const [toast, setToast] = useState('');
+  const highlightsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api('/catalog/landing').then(setLanding).catch(() => {});
     api('/catalog/products?limit=8').then(r => setProducts(r.products || [])).catch(() => {});
   }, []);
 
@@ -53,22 +83,29 @@ export default function HomePage() {
 
   const gate = (dest: string) => {
     if (loading) return;
-    router.push(user ? dest : `/login?next=${encodeURIComponent(dest)}`);
+    const safe = safeHref(dest);
+    router.push(user ? safe : `/login?next=${encodeURIComponent(safe)}`);
   };
-  const gateLink = (dest: string) => (e: React.MouseEvent) => { e.preventDefault(); gate(dest); };
+  const gateLink = (dest: string) => (e: React.MouseEvent) => {
+    if (dest.startsWith('#')) return;
+    e.preventDefault();
+    gate(dest);
+  };
 
-  const testimonials = landing?.testimonials?.length ? landing.testimonials : [
-    { _id: 't1', customerName: 'Ananya Sharma', message: 'The age-wise options made it so easy to find the right fit for my baby. Everything feels incredibly soft.', rating: 5, title: 'Mom of a 2-year-old' },
-    { _id: 't2', customerName: 'Rhea Mehta', message: 'Beautiful prints, thoughtful packaging and the gift note was such a lovely touch for my niece’s birthday.', rating: 5, title: 'Aunt of a 6-month-old' },
-    { _id: 't3', customerName: 'Priya Nair', message: 'Finally, kidswear that feels special without being scratchy or overdone. We keep coming back.', rating: 5, title: 'Mom of two' },
-  ];
-  const faqs = landing?.faqs?.length ? landing.faqs : [
-    { _id: 'f1', question: 'How do I choose the right age variant?', answer: 'Use the age filter on the shop page or select the age option on a product page. Each variant shows its own price and availability.' },
-    { _id: 'f2', question: 'Are prices different for different age groups?', answer: 'Yes. Each age variant is a separate option with its own price, stock, and availability, so you always see the correct price for the age you choose.' },
-    { _id: 'f3', question: 'Do I need an account to shop?', answer: 'Yes. Please sign in or create an account to add items to your bag, checkout, and track your orders.' },
-  ];
-  const featured = products.length ? products.slice(0, 4) : FALLBACK_PRODUCTS;
-  const words = ['GOTS-certified cotton', 'Age-perfect fit', 'Hand-illustrated prints', 'Gift wrap available', '0–16 years', 'Small-batch quality'];
+  const testimonials = cmsTestimonials.length ? cmsTestimonials : FALLBACK_TESTIMONIALS;
+  const faqs = cmsFaqs.length ? cmsFaqs : FALLBACK_FAQS;
+  const featuredList = featured.length
+    ? featured.map(f => f.product || f)
+    : (products.length ? products.slice(0, 4) : FALLBACK_PRODUCTS);
+  const stages = home.stages.items.length ? home.stages.items : DEFAULT_HOME_CONTENT.stages.items;
+  const categories = home.categories.items.length ? home.categories.items : DEFAULT_HOME_CONTENT.categories.items;
+  const values = home.values.items.length ? home.values.items : DEFAULT_HOME_CONTENT.values.items;
+  const currentStage = stages[Math.min(stage, stages.length - 1)];
+  const words = home.marquee.length ? home.marquee : DEFAULT_HOME_CONTENT.marquee;
+  const whatsapp = safeHref(home.siteLinks.whatsappUrl, 'https://wa.me/919999999999');
+  const scrollHighlights = (dir: number) => highlightsRef.current?.scrollBy({ left: dir * 340, behavior: 'smooth' });
+  const hero = home.hero;
+  const stickerLines = hero.stickerText.split('\n');
 
   return (
     <div className="home">
@@ -76,19 +113,27 @@ export default function HomePage() {
       <section className="hero" id="hero">
         <div className="wrap hero-grid">
           <div className="hero-copy">
-            <span className="hero-pill hero-enter"><Icon name="sparkle" size={15} /> New Season</span>
-            <h1 className="hero-enter hero-enter-d1">Little things.<br /><em>Big love.</em></h1>
-            <p className="hero-sub hero-enter hero-enter-d2">Thoughtfully made babycare and kidswear for every tiny chapter — soft on delicate skin, joyful to wear, and priced for the exact age you need.</p>
+            {hero.pill && <span className="hero-pill hero-enter"><Icon name="sparkle" size={15} /> {hero.pill}</span>}
+            <h1 className="hero-enter hero-enter-d1">{hero.titleBefore}<br /><em>{hero.titleAccent}</em></h1>
+            <p className="hero-sub hero-enter hero-enter-d2">{hero.subtitle}</p>
             <div className="hero-actions hero-enter hero-enter-d3">
-              <a href="/shop" onClick={gateLink('/shop')} className="btn btn-primary btn-lg">Shop the collection <Icon name="arrow" size={18} /></a>
-              <a href="#growing" className="btn btn-outline btn-lg">Explore by age <Icon name="chevron" size={17} /></a>
+              {hero.primaryCta.label && (
+                <a href={safeHref(hero.primaryCta.link)} onClick={gateLink(safeHref(hero.primaryCta.link))} className="btn btn-primary btn-lg">
+                  {hero.primaryCta.label} <Icon name="arrow" size={18} />
+                </a>
+              )}
+              {hero.secondaryCta.label && (
+                <a href={safeHref(hero.secondaryCta.link, '#growing')} className="btn btn-outline btn-lg">
+                  {hero.secondaryCta.label} <Icon name="chevron" size={17} />
+                </a>
+              )}
             </div>
             <div className="hero-trust hero-enter hero-enter-d4">
-              <div><strong>0–16 yrs</strong><span>Age-specific fits</span></div>
-              <div className="divider" />
-              <div><strong>GOTS cotton</strong><span>Kind to skin</span></div>
-              <div className="divider" />
-              <div><strong>4.9 ★</strong><span>Parent approved</span></div>
+              {hero.trust.map((t, i) => (
+                <div key={i} style={{ display: 'flex', flexDirection: 'column' }}>
+                  <strong>{t.value}</strong><span>{t.label}</span>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -103,19 +148,19 @@ export default function HomePage() {
       </div>
 
       {/* GROWING UP — interactive age selector */}
-      <section className="section-block" id="growing" style={{ background: STAGES[stage].tint, transition: 'background .5s ease' }}>
+      <section className="section-block" id="growing" style={{ background: currentStage.tint, transition: 'background .5s ease' }}>
         <div className="wrap">
           <div className="section-head reveal">
-            <div>
-              <p className="eyebrow">Chapter by chapter</p>
-              <h2>Growing up, <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>beautifully.</span></h2>
-              <p>Six little chapters, each with its own colours, fabrics and fit. Tap an age to see what we’ve made for them.</p>
-            </div>
-            <a href="/shop" onClick={gateLink('/shop')} className="btn btn-outline btn-sm">Shop all ages <Icon name="arrow" size={15} /></a>
+            <div><Heading group={home.stages} />{home.stages.description && <p>{home.stages.description}</p>}</div>
+            {home.stages.ctaLabel && (
+              <a href={safeHref(home.stages.ctaLink)} onClick={gateLink(safeHref(home.stages.ctaLink))} className="btn btn-outline btn-sm">
+                {home.stages.ctaLabel} <Icon name="arrow" size={15} />
+              </a>
+            )}
           </div>
 
           <div className="stages-tabs reveal" role="tablist" aria-label="Choose an age stage">
-            {STAGES.map((s, i) => (
+            {stages.map((s, i) => (
               <button key={s.name} role="tab" aria-selected={stage === i} className={`stage-tab ${stage === i ? 'active' : ''}`} onClick={() => setStage(i)}>
                 <strong>{s.name}</strong><span>{s.range}</span>
               </button>
@@ -124,20 +169,20 @@ export default function HomePage() {
 
           <div className="stage-showcase reveal">
             <div className="stage-visual">
-              {STAGES.map((s, i) => (
+              {stages.map((s, i) => (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img key={i} src={s.img} alt={`${s.name} clothing edit`} className={stage === i ? 'on' : ''} loading="lazy" />
+                <img key={i} src={safeImage(s.img)} alt={`${s.name} clothing edit`} className={stage === i ? 'on' : ''} loading="lazy" />
               ))}
-              <span className="stage-visual-tag"><Icon name="sparkle" size={15} /> {STAGES[stage].name} · {STAGES[stage].range}</span>
+              <span className="stage-visual-tag"><Icon name="sparkle" size={15} /> {currentStage.name} · {currentStage.range}</span>
             </div>
             <div className="stage-detail">
-              <span className="badge badge-brand">Sizes {STAGES[stage].sizes}</span>
-              <p className="stage-quote editorial">“{STAGES[stage].quote}”</p>
-              <h3>{STAGES[stage].name} edits</h3>
-              <p className="muted">{STAGES[stage].text}</p>
-              <a href={`/shop?ageGroup=${encodeURIComponent(STAGES[stage].ageParam)}`}
-                onClick={gateLink(`/shop?ageGroup=${encodeURIComponent(STAGES[stage].ageParam)}`)}
-                className="btn btn-dark">Shop {STAGES[stage].name} <Icon name="arrow" size={17} /></a>
+              <span className="badge badge-brand">Sizes {currentStage.sizes}</span>
+              <p className="stage-quote editorial">“{currentStage.quote}”</p>
+              <h3>{currentStage.name} edits</h3>
+              <p className="muted">{currentStage.text}</p>
+              <a href={`/shop?ageGroup=${encodeURIComponent(currentStage.ageParam)}`}
+                onClick={gateLink(`/shop?ageGroup=${encodeURIComponent(currentStage.ageParam)}`)}
+                className="btn btn-dark">Shop {currentStage.name} <Icon name="arrow" size={17} /></a>
             </div>
           </div>
         </div>
@@ -147,49 +192,94 @@ export default function HomePage() {
       <section className="section-block">
         <div className="wrap">
           <div className="section-head reveal">
-            <div>
-              <p className="eyebrow">Browse by need</p>
-              <h2>Everything for their <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>everyday.</span></h2>
-            </div>
-            <a href="/shop" onClick={gateLink('/shop')} className="textlink">View full catalog →</a>
+            <div><Heading group={home.categories} /></div>
+            {home.categories.ctaLabel && (
+              <a href={safeHref(home.categories.ctaLink)} onClick={gateLink(safeHref(home.categories.ctaLink))} className="textlink">
+                {home.categories.ctaLabel}
+              </a>
+            )}
           </div>
           <div className="bento-grid reveal stagger">
-            {CATEGORY_TILES.map((c, i) => (
-              <a key={c.name} href={`/shop?category=${encodeURIComponent(c.slug)}`} onClick={gateLink(`/shop?category=${encodeURIComponent(c.slug)}`)} className={`bento-tile ${c.size} ${c.tone}`}>
-                <div className="bento-copy">
-                  <span className="badge" style={{ background: 'rgba(255,255,255,.75)', color: 'var(--ink)' }}>0{i + 1}</span>
-                  <h3>{c.name}</h3>
-                  <p>{c.desc}</p>
-                  <span className="bento-cta">Explore <Icon name="arrow" size={16} /></span>
-                </div>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={c.img} alt={c.name} loading="lazy" />
-              </a>
-            ))}
+            {categories.map((c, i) => {
+              const dest = `/shop?category=${encodeURIComponent(c.slug)}`;
+              return (
+                <a key={c.name} href={dest} onClick={gateLink(dest)} className={`bento-tile ${c.size} ${c.tone}`}>
+                  <div className="bento-copy">
+                    <span className="badge" style={{ background: 'rgba(255,255,255,.75)', color: 'var(--ink)' }}>0{i + 1}</span>
+                    <h3>{c.name}</h3>
+                    <p>{c.desc}</p>
+                    <span className="bento-cta">Explore <Icon name="arrow" size={16} /></span>
+                  </div>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={safeImage(c.img)} alt={c.name} loading="lazy" />
+                </a>
+              );
+            })}
           </div>
         </div>
       </section>
 
-      {/* PRODUCT SHOWCASE — scroll-driven editorial composition */}
-      <ProductShowcase products={products} gate={gate} />
+      {/* SEASONAL HIGHLIGHTS — from CMS carousel */}
+      {carousel.length > 0 && (
+        <section className="section-block highlights-section" aria-label="Seasonal highlights">
+          <div className="wrap">
+            <div className="section-head reveal">
+              <div><Heading group={home.highlights} /></div>
+              <div className="highlights-nav">
+                <button type="button" aria-label="Previous highlight" onClick={() => scrollHighlights(-1)}><Icon name="chevron" size={18} /></button>
+                <button type="button" aria-label="Next highlight" onClick={() => scrollHighlights(1)}><Icon name="chevron" size={18} /></button>
+              </div>
+            </div>
+            <div className="highlights-scroll reveal" ref={highlightsRef}>
+              {carousel.map((c: any) => {
+                const dest = safeHref(c.ctaLink);
+                return (
+                  <article key={c._id} className="highlight-card card">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={safeImage(c.imageUrl)} alt={c.title || 'Seasonal highlight'} loading="lazy" />
+                    <div className="highlight-copy">
+                      {c.title && <h3>{c.title}</h3>}
+                      {c.subtitle && <p className="muted">{c.subtitle}</p>}
+                      {c.ctaText && (
+                        <a href={dest} onClick={gateLink(dest)} className="textlink">
+                          {c.ctaText} <Icon name="arrow" size={15} />
+                        </a>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
 
-      {/* FEATURED PRODUCTS */}
+      {/* PRODUCT SHOWCASE — scroll-driven editorial composition */}
+      <ProductShowcase gate={gate} />
+
+      {/* FEATURED PRODUCTS — CMS featuredProducts with catalog fallback */}
       <section className="section-block" style={{ background: '#fff' }}>
         <div className="wrap">
           <div className="section-head reveal">
             <div>
-              <p className="eyebrow">Loved by parents</p>
-              <h2>Small things, <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>big favourites.</span></h2>
-              <p>Every price shown is for the exact age variant — no surprises at checkout.</p>
+              <Heading group={home.featured} />
+              {home.featured.description && <p>{home.featured.description}</p>}
             </div>
-            <a href="/shop" onClick={gateLink('/shop')} className="btn btn-outline btn-sm">Shop all products <Icon name="arrow" size={15} /></a>
+            {home.featured.ctaLabel && (
+              <a href={safeHref(home.featured.ctaLink)} onClick={gateLink(safeHref(home.featured.ctaLink))} className="btn btn-outline btn-sm">
+                {home.featured.ctaLabel} <Icon name="arrow" size={15} />
+              </a>
+            )}
           </div>
           <div className="home-product-grid reveal stagger">
-            {featured.map((p: any, i: number) => (
+            {featuredList.map((p: any, i: number) => (
               p.slug
                 ? <ProductCard key={p._id || i} product={p} onNotify={setToast} badge={i === 0 ? 'Bestseller' : undefined} />
                 : <div key={p._id || i} className="featured-fallback card" onClick={() => gate('/shop')} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') gate('/shop'); }}>
-                    <div className="ff-img"><img src={p.images?.[0]?.url} alt={p.name} /></div>
+                    <div className="ff-img">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={safeImage(p.images?.[0]?.url)} alt={p.name} />
+                    </div>
                     <div className="ff-body">
                       <span className="badge badge-brand">Featured</span>
                       <h3>{p.name}</h3>
@@ -208,19 +298,10 @@ export default function HomePage() {
       {/* VALUES */}
       <section className="section-block" id="craft">
         <div className="wrap">
-          <div className="section-head reveal">
-            <div>
-              <p className="eyebrow">The ShishuVan promise</p>
-              <h2>Drawn first. <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>Sewn with care.</span></h2>
-            </div>
-          </div>
+          <div className="section-head reveal"><div><Heading group={home.values} /></div></div>
           <div className="values-grid reveal stagger">
-            {[
-              { icon: 'leaf' as const, title: 'Kind fabrics only', text: 'GOTS-certified cottons, tag-free necklines and flat seams. If it isn’t soft enough for a newborn nap, it doesn’t leave our atelier.' },
-              { icon: 'sparkle' as const, title: 'Hand-drawn motifs', text: 'Stars, clouds and butterflies begin as pencil sketches, then become embroidery, prints and the little details children hunt for.' },
-              { icon: 'shield' as const, title: 'Built for the next chapter', text: 'Adjustable waists, grow-with-me hems and quality that lasts through hand-me-downs and playground adventures.' },
-            ].map(v => (
-              <div key={v.title} className="value-card card">
+            {values.map((v, i) => (
+              <div key={`${v.title}-${i}`} className="value-card card">
                 <div className="value-icon"><Icon name={v.icon} size={24} /></div>
                 <h3>{v.title}</h3>
                 <p className="muted">{v.text}</p>
@@ -233,12 +314,7 @@ export default function HomePage() {
       {/* TESTIMONIALS */}
       <section className="section-block" style={{ background: '#fff' }}>
         <div className="wrap">
-          <div className="section-head reveal">
-            <div>
-              <p className="eyebrow">Words from home</p>
-              <h2>What parents <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>say.</span></h2>
-            </div>
-          </div>
+          <div className="section-head reveal"><div><Heading group={home.testimonials} /></div></div>
           <div className="quotes-grid reveal">
             {testimonials.slice(0, 4).map((t: any) => (
               <article key={t._id} className="quote-card card">
@@ -258,10 +334,13 @@ export default function HomePage() {
       <section className="section-block" id="faqs">
         <div className="wrap faq-layout reveal">
           <div>
-            <p className="eyebrow">Good to know</p>
-            <h2>Questions parents <span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>often ask.</span></h2>
-            <p className="muted" style={{ marginTop: 14, maxWidth: '36ch' }}>Still wondering about sizing, delivery or gifting? We’re a message away on WhatsApp.</p>
-            <a className="btn btn-outline btn-sm" style={{ marginTop: 20 }} href="https://wa.me/919999999999" target="_blank" rel="noreferrer"><Icon name="phone" size={16} /> Chat with us</a>
+            <Heading group={home.faqs} />
+            {home.faqs.description && <p className="muted" style={{ marginTop: 14, maxWidth: '36ch' }}>{home.faqs.description}</p>}
+            {home.faqs.ctaLabel && (
+              <a className="btn btn-outline btn-sm" style={{ marginTop: 20 }} href={whatsapp} target="_blank" rel="noreferrer">
+                <Icon name="phone" size={16} /> {home.faqs.ctaLabel}
+              </a>
+            )}
           </div>
           <div className="faq-list">
             {faqs.map((f: any) => (
@@ -281,13 +360,13 @@ export default function HomePage() {
       <section className="newsletter">
         <div className="wrap newsletter-inner reveal">
           <div>
-            <p className="eyebrow plain" style={{ color: 'rgb(var(--brand-700))' }}>Letters from the Van</p>
-            <h2>First looks, tiny stories &amp; <span className="editorial">10% off</span> their first chapter.</h2>
-            <p className="muted">Join our parent club for new drops, care notes and the occasional little surprise.</p>
+            <p className="eyebrow plain" style={{ color: 'rgb(var(--brand-700))' }}>{home.newsletter.eyebrow}</p>
+            <h2>{home.newsletter.headingBefore}<span className="editorial">{home.newsletter.headingAccent}</span>{home.newsletter.headingAfter}</h2>
+            <p className="muted">{home.newsletter.description}</p>
           </div>
-          <form onSubmit={(e) => { e.preventDefault(); setToast('Welcome to the story — we’ll be in touch.'); (e.target as HTMLFormElement).reset(); }}>
+          <form onSubmit={(e) => { e.preventDefault(); setToast(home.newsletter.successMessage); (e.target as HTMLFormElement).reset(); }}>
             <input type="email" className="input" required placeholder="Parent’s email address" aria-label="Email address" />
-            <button className="btn btn-primary" type="submit">Join the club <Icon name="arrow" size={17} /></button>
+            <button className="btn btn-primary" type="submit">{home.newsletter.ctaLabel} <Icon name="arrow" size={17} /></button>
           </form>
         </div>
       </section>
@@ -303,10 +382,8 @@ export default function HomePage() {
         .hero-sub { color: var(--ink2); font-size: 1.08rem; line-height: 1.65; max-width: 46ch; margin-top: 22px; }
         .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
         .hero-trust { display: flex; align-items: center; gap: 22px; margin-top: 42px; flex-wrap: wrap; }
-        .hero-trust div:not(.divider) { display: flex; flex-direction: column; }
         .hero-trust strong { font-size: 1.05rem; font-weight: 700; }
         .hero-trust span { font-size: .78rem; color: var(--ink2); }
-        .hero-trust .divider { width: 1px; height: 34px; background: var(--line); }
         .section-block { padding: 78px 0; }
         .stages-tabs { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 24px; scrollbar-width: thin; }
         .stage-tab { flex: 1 0 auto; min-width: 140px; text-align: left; background: rgb(255 255 255 / .72); border: 1px solid var(--line); border-radius: 18px; padding: 14px 18px; min-height: 70px; display: flex; flex-direction: column; gap: 2px; transition: all .25s; }
@@ -341,6 +418,17 @@ export default function HomePage() {
         .bento-tile.big img { width: 74%; height: 58%; border-radius: 22px; right: 16px; top: 18px; bottom: auto; }
         .bento-tile.wide img { width: 46%; height: 88%; }
         .bento-tile:hover img { transform: scale(1.05); }
+        .highlights-section { background: #fff; }
+        .highlights-nav { display: flex; gap: 8px; }
+        .highlights-nav button { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--ink); display: grid; place-items: center; cursor: pointer; }
+        .highlights-nav button:first-child svg { transform: rotate(180deg); }
+        .highlights-nav button:hover { border-color: rgb(var(--brand-400)); color: rgb(var(--brand-700)); }
+        .highlights-scroll { display: flex; gap: 18px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; }
+        .highlight-card { flex: 0 0 min(340px, 84vw); overflow: hidden; padding: 0; display: flex; flex-direction: column; }
+        .highlight-card img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; display: block; }
+        .highlight-copy { padding: 18px 20px 22px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+        .highlight-copy h3 { font-size: 1.22rem; }
+        .highlight-copy p { font-size: .9rem; line-height: 1.55; }
         .home-product-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
         .featured-fallback { overflow: hidden; cursor: pointer; display: flex; flex-direction: column; }
         .ff-img { aspect-ratio: 4 / 4.2; overflow: hidden; background: rgb(var(--brand-50)); }
@@ -389,7 +477,7 @@ export default function HomePage() {
           .bento-grid { grid-template-columns: 1fr; grid-auto-rows: 210px; }
           .bento-tile.big, .bento-tile.wide { grid-column: span 1; grid-row: span 1; }
           .bento-tile img { width: 48%; }
-          .hero-trust { gap: 14px; } .hero-trust .divider { display: none; }
+          .hero-trust { gap: 14px; }
         }
       `}</style>
     </div>

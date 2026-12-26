@@ -4,6 +4,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
+import { useSiteContent } from '@/lib/siteContent';
 import { Icon } from './ui';
 
 const AGE_LINKS = ['0-3 months', '3-6 months', '6-12 months', '1-2 years', '2-6 months', '3-4 years'];
@@ -16,6 +17,8 @@ const COLLECTION_LINKS = [
 
 export function Header() {
   const { user, loading, logout } = useAuth();
+  const { home } = useSiteContent();
+  const links = home.siteLinks;
   const router = useRouter();
   const pathname = usePathname();
   const [mega, setMega] = useState<'shop' | 'age' | 'collections' | null>(null);
@@ -71,11 +74,13 @@ export function Header() {
     <>
       <div className="announcement-bar">
         <div className="wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <span>✦ &nbsp;Made for every little stage · 0–16 years</span>
-          <span className="ann-hide-sm">Free shipping above ₹999 &nbsp;·&nbsp; Gift wrap available</span>
-          <a href="https://wa.me/919999999999" target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <Icon name="phone" size={13} /> Chat with us
-          </a>
+          {links.announcement.text && <span>✦ &nbsp;{links.announcement.text}</span>}
+          {links.announcement.secondary && <span className="ann-hide-sm">{links.announcement.secondary}</span>}
+          {links.whatsappUrl && (
+            <a href={links.whatsappUrl} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Icon name="phone" size={13} /> {links.announcement.chatLabel || 'Chat with us'}
+            </a>
+          )}
         </div>
       </div>
 

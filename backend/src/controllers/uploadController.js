@@ -4,6 +4,22 @@ import { HttpError } from '../utils/httpError.js';
 
 const IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
 
+// Validate actual file bytes, not just the client-supplied MIME header.
+function hasValidImageSignature(filePath, mime) {
+  const fd = fs.openSync(filePath, 'r');
+  const buf = Buffer.alloc(16);
+  try { fs.readSync(fd, buf, 0, 16, 0); } finally { fs.closeSync(fd); }
+  switch (mime) {
+    case 'image/jpeg': return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    case 'image/png': return buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    case 'image/gif': return buf.subarray(0, 6).toString('ascii').startsWith('GIF8');
+    case 'image/webp': return buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+    case 'image/avif': return buf.subarray(4, 8).toString('ascii') === 'ftyp' && /^avi[fs]/.test(buf.subarray(8, 12).toString('ascii'));
+    default: return false;
+  }
+}
+function cleanup(file) { try { fs.unlinkSync(file.path); } catch {} }
+
 export function ensureUploadsDir() {
   const dir = path.resolve(process.cwd(), 'uploads');
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -18,10 +34,9 @@ export function fileToPublicUrl(req, filename) {
 export async function uploadImage(req, res) {
   const file = req.file;
   if (!file) throw new HttpError(400, 'Image file is required (field name: file)');
-  if (!IMAGE_MIME.has(file.mimetype)) {
-    // cleanup
-    try { fs.unlinkSync(file.path); } catch {}
-    throw new HttpError(400, 'Only image files are allowed (jpg, png, webp, gif, avif)');
+  if (!IMAGE_MIME.has(file.mimetype) || !hasValidImageSignature(file.path, file.mimetype)) {
+    cleanup(file);
+    throw new HttpError(400, 'Only valid image files are allowed (jpg, png, webp, gif, avif)');
   }
   const url = fileToPublicUrl(req, file.filename);
   res.status(201).json({
@@ -43,9 +58,9 @@ export async function uploadImages(req, res) {
   if (!files.length) throw new HttpError(400, 'At least one image file is required (field name: files)');
   const uploaded = [];
   for (const file of files) {
-    if (!IMAGE_MIME.has(file.mimetype)) {
-      try { fs.unlinkSync(file.path); } catch {}
-      throw new HttpError(400, `Invalid file type for ${file.originalname}. Only images are allowed.`);
+    if (!IMAGE_MIME.has(file.mimetype) || !hasValidImageSignature(file.path, file.mimetype)) {
+      cleanup(file);
+      throw new HttpError(400, `Invalid image file: ${file.originalname}. Only valid jpg, png, webp, gif, avif files are allowed.`);
     }
     uploaded.push({
       filename: file.filename,

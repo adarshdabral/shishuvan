@@ -1,10 +1,10 @@
 # Shishuvan Store — Babycare E-commerce Platform
 
-Production-ready babycare e-commerce platform for **Shishuvan Store** with a Next.js storefront/admin UI, Express.js API, MongoDB/Mongoose data layer, JWT auth, and Cashfree-ready payment architecture (live payments disabled until KYC approval).
+Production-ready babycare e-commerce platform for **Shishuvan Store** with a Next.js storefront/admin UI, an Express API, MongoDB/Mongoose data layer, JWT auth, and Cashfree-ready payment architecture (**live payments remain disabled until KYC/merchant approval**).
 
 ## Stack
 
-- **Frontend:** Next.js 14 (App Router), React, TypeScript, Tailwind CSS
+- **Frontend:** Next.js 14 (App Router), React, TypeScript, Tailwind CSS, Framer Motion
 - **Backend:** Node.js, Express.js
 - **Database:** MongoDB + Mongoose
 - **Auth:** JWT (access + refresh tokens in HttpOnly cookies), bcrypt password hashing
@@ -14,52 +14,41 @@ Production-ready babycare e-commerce platform for **Shishuvan Store** with a Nex
 ## Project structure
 
 ```text
-backend/    # Express API, Mongoose models, seed script
-frontend/   # Next.js storefront + admin dashboard
+backend/    # Express API, models, services, seed script, tests, preflight
+frontend/   # Next.js storefront + admin dashboard + Playwright E2E
+.github/    # CI workflow
 ```
 
-## Key features implemented
+## Key features
 
 ### Customer
-- Approved landing page sections: carousel, featured products, testimonials, FAQs, WhatsApp/social links, shopping entry point.
-- **Auth gate before shopping:** clicking Shop redirects unauthenticated users to login/register and returns them to `/shop` after auth.
-- JWT auth: register, login, logout, refresh, protected routes.
-- Shop catalog with search, age/gender/category/price/availability filters, sorting, pagination-ready API.
-- **Age-specific variants as purchasable units:** each variant has its own age range, price, SKU, stock. Cart/orders store `variantId`.
-- Product detail with variant selector; price/SKU/stock update on variant change.
-- Cart (DB-persisted per user), coupon application, checkout, invoice preview.
-- **Coupon minimum-order-value (MOV) reminder:** when a coupon requires a higher spend, the cart shows a reminder popup with the shortfall and a progress bar; applying a below-threshold coupon also opens the reminder instead of a plain error.
-- **Gift wrap + custom message before checkout:** customers can opt into gift wrapping and add a handwritten note on the cart and checkout pages. Prices are set in admin settings and always enforced server-side.
-- Unified light/dark theme driven by CSS variables (one palette shared by Tailwind utilities and global styles).
-- Order placement creates **pending payment** order (no live Cashfree charge). Stock is reserved at placement and released on eligible cancellation.
-- Customer account: profile, order history/detail/invoice timeline (including gift extras), review submission.
+- Lavender & Milk storefront with layered hero parallax, sticky brand story, scroll-driven product showcase, and a closing CTA transition (reduced-motion static equivalents included).
+- Catalog with search, age/gender/category/price/availability filters.
+- Age-specific variants as purchasable units (variant owns price/SKU/stock; cart/orders store `variantId`).
+- Auth gate before shopping/cart/checkout.
+- Cart (DB-persisted), coupon application, gift wrap/custom message extras, checkout.
+- Order placement creates a **pending payment** order (no live Cashfree charge). Stock is reserved at placement.
+- Customer account: profile, order history/detail/invoice timeline, review submission.
 
 ### Admin
-- Dashboard KPIs (revenue from paid orders only), trends, category sales, low-stock list, notifications.
-- Product/category management.
-- Variant management (age range, price, discounted price, SKU, stock, threshold).
-- Inventory adjustments + movement history.
-- CSV template download + CSV import (dry-run validation, row errors, SKU-based upsert).
-- Customer directory + customer detail/segments.
-- Order management with status transitions and manual payment-status reconciliation notes.
-- Discounts (automatic) and Coupons (code-based) with validation rules.
-- CMS: carousel, FAQs, testimonials, featured products (scoped as agreed).
-- **Store Settings page** (`/admin/settings`): enable/disable gift wrap and custom message, set their labels, descriptions, prices and max length. Changes are cached briefly and invalidated immediately on save; storefront reads a public subset via `GET /api/catalog/settings`.
-- Notifications (new orders/customers/stock/order/payment events).
+- Dashboard KPIs, inventory movements, CSV import, customer directory, order/payment reconciliation.
+- Discounts/coupons, store settings, catalog/CMS management.
+- **Homepage editor** (`/admin/home`): edit every landing-page section (hero, marquee, age stages, category tiles, seasonal highlight heading, scroll showcase, featured heading/CTA, brand-story chapters, promise values, testimonial/FAQ headings, closing CTA, newsletter, social/WhatsApp/announcement links).
+- **Content CMS** (`/admin/cms`): manage carousel items, FAQs, testimonials, and featured product selections.
 
 ## Local setup
 
 ### Prerequisites
-- Node.js 18+
-- MongoDB running locally (or a MongoDB URI)
+- Node.js 20+
+- MongoDB running locally (or a MongoDB URI). Local `mongod` is also used by the self-contained test/E2E stack.
 
 ### 1) Backend
 
 ```bash
 cd backend
-cp .env.example .env   # if not already present
+cp .env.example .env
 npm install
-npm run seed           # creates dev admin/customer + sample catalog/CMS data
+npm run seed
 npm run dev
 ```
 
@@ -69,7 +58,7 @@ Backend runs on `http://localhost:5001`.
 
 ```bash
 cd frontend
-cp .env.example .env   # if not already present
+cp .env.example .env
 npm install
 npm run dev
 ```
@@ -80,68 +69,111 @@ Frontend runs on `http://localhost:3000`.
 
 > **Development only. Change before any production deployment.**
 
-- **Admin:** `admin@shishuvanstore.com` / `Admin@12345` (username: `admin`)
-- **Customer:** `customer@shishuvanstore.com` / `Customer@12345` (username: `customer`)
+- **Admin:** `admin@shishuvanstore.com` / `Admin@12345`
+- **Customer:** `customer@shishuvanstore.com` / `Customer@12345`
 
-The seed script is **idempotent** (safe to re-run; does not duplicate users or reset passwords) and refuses to run when `NODE_ENV=production`.
+The seed script is idempotent (safe to re-run; does not reset passwords) and refuses to run in production unless explicitly allowed.
+
+## Homepage CMS editing guide
+
+1. Sign in as admin and open **Admin → Homepage Editor** (`/admin/home`).
+2. Pick a section tab (Hero, Marquee, Age stages, Categories, Highlights, Showcase, Featured, Brand story, Values, Testimonials, FAQs, Closing CTA, Newsletter, Links & bar).
+3. Edit text, CTAs, links, or images.
+   - Images accept a site-relative path (`/images/...` or uploaded `/uploads/...`) or an `https://` URL.
+   - Links accept site-relative paths (`/shop?...`), `#anchors`, or `https://` URLs.
+   - Use **Upload image** to upload a validated image (jpg/png/webp/gif/avif); the editor stores the returned `/uploads/...` path.
+4. For repeatable sections (stages, category tiles, showcase cards, story chapters, value cards, trust badges, marquee phrases) use **Add / Remove / ↑ / ↓**.
+5. Click **Save homepage**. The public homepage reads the same content from `GET /api/catalog/landing` (`home` field) and updates on reload.
+6. Use **Reset to defaults** to restore the original seeded homepage content.
+7. Carousel items, FAQ Q&A rows, testimonial rows, and featured-product selection are managed in **Admin → Content (CMS)** (`/admin/cms`).
+
+Notes:
+- The `/api/catalog/landing` contract is additive: existing `carousel`, `featuredProducts`, `testimonials`, and `faqs` fields remain unchanged.
+- Homepage content is validated server-side (Zod, strict keys, safe URLs, bounded lengths/counts) and uses optimistic concurrency (`revision`) to prevent accidental overwrites.
 
 ## Cashfree note (important)
 
-Cashfree is **not enabled**. The code includes a payment abstraction/config placeholders, but:
-- no live payment session is created,
-- no fake successful payment is recorded,
-- orders are created with `paymentStatus=pending` and a clear "payment not available / KYC pending" message,
-- gateway secrets are server-side env vars only.
+Cashfree is **not enabled**. Checkout places a pending order and records a clear “payment not yet available / pending KYC approval” note. No live transaction is initiated.
 
-To enable later: complete KYC, set `CASHFREE_ENABLED=true` and credentials, implement server-side order/session creation + webhook signature verification + idempotent confirmation.
+Do not enable `CASHFREE_ENABLED=true` until KYC/merchant approval is complete and server-side order creation + webhook signature verification + amount reconciliation are configured.
 
-## Critical age-variant test case (seeded)
+## Production preflight
 
-Product **ABC Babycare Product** includes:
-- `2-6 months` (SKU `ABC-02`) — ₹345
-- `1-2 years` (SKU `ABC-12`) — ₹250
-- `3-4 years` (SKU `ABC-34`) — ₹123
+```bash
+cd backend
+npm run check:prod
+# optional live checks:
+npm run check:prod -- --url https://your-api.onrender.com
+```
 
-Verify in UI/API:
-1. Filter shop by `3-4 years` => ABC shows ₹123.
-2. Filter by `2-6 months` => ABC shows ₹345.
-3. Select variant on product page => price/SKU/stock update.
-4. Add to cart => cart line references selected variant.
-5. Checkout => order item stores selected variant SKU/age/price snapshot; stock reserved from that variant only.
+The preflight fails on missing/placeholder secrets, insecure cookie config, non-HTTPS client URL, localhost Mongo URI in production, or Cashfree being enabled before approval. Live mode also checks `/api/health/ready` and confirms homepage CMS content is seeded.
+
+## Tests and checks
+
+### Backend
+
+```bash
+cd backend
+npm run lint      # syntax-check backend/src, tests, scripts
+npm run test      # node:test (CMS validation + local MongoDB integration)
+npm run check:prod
+```
+
+### Frontend
+
+```bash
+cd frontend
+npm run lint
+npm run typecheck
+npm run build
+```
+
+### Playwright E2E
+
+The Playwright config boots a self-contained local stack (temporary `mongod`, seeded DB, backend API, frontend server) when ports are free.
+
+```bash
+cd frontend
+npm install
+npx playwright install chromium
+npm run test:e2e
+```
+
+E2E coverage includes:
+- core routes (`/`, `/shop`, product detail, `/cart`, `/checkout`, `/login`, `/register`, `/account`)
+- console error / broken image / horizontal overflow checks (desktop/tablet/mobile viewports)
+- scroll-driven brand story behavior and reduced-motion static equivalents
+- admin CMS edit -> homepage reflection
+- customer commerce flow (login, add to bag, cart, checkout, pending/Cashfree-disabled confirmation)
+
+## CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on pushes/PRs: backend lint + tests, frontend typecheck/lint/build, Playwright desktop smoke, production dependency audit (reporting), and a tracked-file secret scan.
+
+## Render deployment (recommended)
+
+### Backend (Web Service)
+- Root directory: `backend`
+- Build command: `npm install`
+- Start command: `npm start`
+- Environment variables: set values from `backend/.env.example` (never commit real secrets). Use strong random JWT secrets, `NODE_ENV=production`, `COOKIE_SECURE=true`, HTTPS `CLIENT_URL`, and a MongoDB Atlas URI.
+
+### Frontend (Web Service)
+- Root directory: `frontend`
+- Build command: `npm install && npm run build`
+- Start command: `npm run start -- -p $PORT`
+- Environment variable: `NEXT_PUBLIC_API_URL=https://<your-backend>/api`
+
+After deploy:
+- run `npm run seed` once against the production DB (with production-safe env values and changed seed passwords),
+- run `npm run check:prod -- --url https://<your-backend>`,
+- verify `/`, `/shop`, `/product/:slug`, `/cart`, `/checkout`, `/admin/home`, and `/api/health/ready`.
 
 ## Security notes
 
-- Passwords hashed with bcrypt; never stored/plaintext.
-- JWT access/refresh tokens in HttpOnly cookies; refresh tokens hashed in DB; logout revokes refresh token.
-- Role-based admin protection (`requireAuth` + `requireRole('admin')`).
-- Server-side validation (Zod) and centralized error handling.
-- CORS locked to client origin with credentials.
-- Rate limiting on auth endpoints.
-- Order totals/prices revalidated server-side; client prices are not trusted.
-- Gift wrap/custom-message charges and coupon eligibility are re-resolved from admin settings server-side at checkout; client-supplied values are never trusted.
-- Coupon usage is claimed atomically during checkout (no non-transactional fallback in production).
-- Baseline API rate limiting plus stricter limits on auth/coupon endpoints.
-- In production `COOKIE_SECURE` is forced on and `CLIENT_URL` is required; 5xx errors are logged.
-
-## Useful scripts
-
-Backend:
-- `npm run dev` — start API (watch)
-- `npm run start` — start API
-- `npm run seed` — seed dev data
-
-Frontend:
-- `npm run dev` — Next dev server
-- `npm run build` — production build
-- `npm run start` — run production build
-
-## Deployment checklist
-
-- Set strong `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET`.
-- Set production `MONGODB_URI`, `CLIENT_URL`, `NODE_ENV=production`.
-- Use HTTPS and `COOKIE_SECURE=true`.
-- Change/remove development seed credentials.
-- Set gift wrap/custom message prices and enablement in Admin → Settings before going live (defaults: wrap ₹49, message free, max 200 chars).
-- Configure Cashfree secrets only on server after KYC; enable webhooks with signature verification. Keep `CASHFREE_ENABLED=false` until KYC is approved.
-- Review CORS, rate limits, and backup/monitoring.
-- Frontend fonts are self-hosted in `frontend/src/fonts`, so builds need no external font service.
+- Never commit `.env` files or secrets.
+- JWT secrets must be long random values; seed passwords must be changed before production.
+- Auth cookies are HttpOnly; production uses secure cookies.
+- Uploads are MIME + magic-byte validated and served with nosniff/immutable headers.
+- CMS URLs are allowlisted to safe site-relative or `https://` targets.
+- Cashfree remains disabled until KYC/merchant approval is complete.

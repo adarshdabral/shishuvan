@@ -21,6 +21,11 @@ backend/.env.*
 uploads/
 *.log
 .DS_Store
+*.tsbuildinfo
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
 
 # Agent/tooling artifacts
 .agents/
@@ -29,4 +34,4 @@ skills-lock.json
 
 # Large local reference files
 ShishuVan.html
-
+ques.txt

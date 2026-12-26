@@ -15,6 +15,7 @@ import { HttpError } from '../utils/httpError.js';
 import { roundMoney } from '../utils/pricing.js';
 import { invalidateDiscountCache } from '../services/discountService.js';
 import { getStoreSettings, updateStoreSettings } from '../services/settingsService.js';
+import { getHomeContentRecord, saveHomeContent, resetHomeContent } from '../services/homeContentService.js';
 
 // ---------- ORDERS ----------
 const allowedTransitions = {
@@ -314,6 +315,19 @@ export async function deleteCms(req, res) {
   if (!Model) throw new HttpError(400, 'Invalid CMS type');
   await Model.findByIdAndDelete(id);
   res.json({ success: true });
+}
+
+// ---------- HOMEPAGE CONTENT (SINGLETON) ----------
+export async function getAdminHomeContent(_req, res) {
+  res.json({ success: true, ...(await getHomeContentRecord()) });
+}
+export async function updateAdminHomeContent(req, res) {
+  const data = await saveHomeContent(req.body, req.body?.revision);
+  res.json({ success: true, ...data });
+}
+export async function restoreAdminHomeContent(_req, res) {
+  const data = await resetHomeContent();
+  res.json({ success: true, ...data });
 }
 
 // ---------- STORE SETTINGS ----------
