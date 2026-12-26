@@ -59,11 +59,16 @@ export async function api<T = any>(path: string, options: Options = {}): Promise
 export async function uploadFile<T = any>(path: string, file: File, fieldName = 'file'): Promise<T> {
   const fd = new FormData();
   fd.append(fieldName, file);
-  const res = await fetch(`${API_URL}${path}`, {
+  const request = () => fetch(`${API_URL}${path}`, {
     method: 'POST',
     credentials: 'include',
     body: fd,
   });
+  let res = await request();
+  if (res.status === 401 && shouldAttemptRefresh(path)) {
+    const refreshed = await refreshSession();
+    if (refreshed) res = await request();
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err: any = new Error(data?.message || 'Upload failed');

@@ -120,10 +120,25 @@ test.describe('storefront routes and quality', () => {
 
 test.describe('authentication routing', () => {
   test('admin login enters the Admin Shell even when next points to the shop', async ({ page }) => {
+    const adminApiStatuses: Record<string, number[]> = {};
+    const refreshStatuses: number[] = [];
+    page.on('response', response => {
+      const pathname = new URL(response.url()).pathname;
+      if (pathname === '/api/admin/dashboard' || pathname === '/api/admin/notifications') {
+        adminApiStatuses[pathname] ||= [];
+        adminApiStatuses[pathname].push(response.status());
+      }
+      if (pathname === '/api/auth/refresh') refreshStatuses.push(response.status());
+    });
+
     await login(page, ADMIN, '/shop');
 
     await expect(page).toHaveURL(/\/admin(?:\/)?$/);
     await expect(page.getByRole('navigation', { name: 'Admin navigation' })).toBeVisible();
+    await expect(page.getByText('Total revenue (paid)')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Notifications/ })).toBeVisible();
+    expect(adminApiStatuses['/api/admin/dashboard']).toContain(200);
+    expect(adminApiStatuses['/api/admin/notifications']).toContain(200);
 
     const frontendOrigin = new URL(page.url()).origin;
     const sessionCookies = await page.context().cookies(frontendOrigin);
@@ -132,6 +147,7 @@ test.describe('authentication routing', () => {
       expect(cookie, `${cookieName} should be set through the same-origin proxy`).toBeDefined();
       expect(cookie?.httpOnly).toBe(true);
     }
+    expect(sessionCookies.find(({ name }) => name === 'shishuvan_session')?.value).toBe('1');
 
     await page.context().addCookies([{
       name: 'accessToken',
@@ -148,18 +164,62 @@ test.describe('authentication routing', () => {
       await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
     ).status);
     expect(meStatus).toBe(200);
+    expect(refreshStatuses).toContain(200);
     const refreshedCookies = await page.context().cookies(frontendOrigin);
     expect(refreshedCookies.find(({ name }) => name === 'accessToken')?.value).not.toBe('invalid.access.token');
+
+    const logoutStatus = await page.evaluate(async () => (
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' })
+    ).status);
+    expect(logoutStatus).toBe(200);
+    const meAfterLogout = await page.evaluate(async () => (
+      await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
+    ).status);
+    expect(meAfterLogout).toBe(401);
+    const cookiesAfterLogout = await page.context().cookies(frontendOrigin);
+    expect(cookiesAfterLogout.some(({ name }) => ['accessToken', 'refreshToken', 'shishuvan_session'].includes(name))).toBe(false);
+    await page.reload();
+    await expect(page).toHaveURL(/\/login/);
   });
 
   test('admin image upload uses the same-origin proxy and returns a usable image path', async ({ page }) => {
     await login(page, ADMIN, '/admin/categories');
     await page.goto('/admin/categories');
+    await page.waitForLoadState('networkidle');
+    const frontendOrigin = new URL(page.url()).origin;
+    await page.context().addCookies([{
+      name: 'accessToken',
+      value: 'invalid.access.token',
+      url: frontendOrigin,
+      httpOnly: true,
+      secure: false,
+      sameSite: 'Lax',
+    }]);
+    const invalidSessionMeStatus = await page.evaluate(async () => (
+      await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
+    ).status);
+    expect(invalidSessionMeStatus).toBe(401);
+
+    const uploadStatuses: number[] = [];
+    const refreshStatuses: number[] = [];
+    const uploadOrigins: string[] = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (request.method() === 'POST' && url.pathname === '/api/admin/uploads/image') {
+        uploadOrigins.push(url.origin);
+      }
+    });
+    page.on('response', response => {
+      const pathname = new URL(response.url()).pathname;
+      if (pathname === '/api/admin/uploads/image') uploadStatuses.push(response.status());
+      if (pathname === '/api/auth/refresh') refreshStatuses.push(response.status());
+    });
 
     const uploadResponsePromise = page.waitForResponse(response => (
       response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/api/admin/uploads/image'
-    ));
+      new URL(response.url()).pathname === '/api/admin/uploads/image' &&
+      response.status() === 201
+    ), { timeout: 10_000 });
     await page.locator('input[type="file"]').first().setInputFiles({
       name: 'proxy-upload.png',
       mimeType: 'image/png',
@@ -175,6 +235,9 @@ test.describe('authentication routing', () => {
 
     const responseText = await response.text();
     expect(response.status(), responseText).toBe(201);
+    expect(uploadStatuses).toEqual([401, 201]);
+    expect(refreshStatuses).toEqual([200]);
+    expect(uploadOrigins).toEqual([frontendOrigin, frontendOrigin]);
     const payload = JSON.parse(responseText);
     const filename = payload.file.filename as string;
     try {
