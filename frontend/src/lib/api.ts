@@ -56,13 +56,11 @@ export async function api<T = any>(path: string, options: Options = {}): Promise
   return data as T;
 }
 
-export async function uploadFile<T = any>(path: string, file: File, fieldName = 'file'): Promise<T> {
-  const fd = new FormData();
-  fd.append(fieldName, file);
+async function uploadFormData<T>(path: string, formData: FormData): Promise<T> {
   const request = () => fetch(`${API_URL}${path}`, {
     method: 'POST',
     credentials: 'include',
-    body: fd,
+    body: formData,
   });
   let res = await request();
   if (res.status === 401 && shouldAttemptRefresh(path)) {
@@ -77,6 +75,18 @@ export async function uploadFile<T = any>(path: string, file: File, fieldName = 
     throw err;
   }
   return data as T;
+}
+
+export async function uploadFile<T = any>(path: string, file: File, fieldName = 'file'): Promise<T> {
+  const formData = new FormData();
+  formData.append(fieldName, file);
+  return uploadFormData<T>(path, formData);
+}
+
+export async function uploadFiles<T = any>(path: string, files: File[], fieldName = 'files'): Promise<T> {
+  const formData = new FormData();
+  files.forEach(file => formData.append(fieldName, file));
+  return uploadFormData<T>(path, formData);
 }
 
 export function formatINR(value: number) {

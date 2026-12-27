@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AdminShell } from '@/components/AdminShell';
-import { api, uploadFile, API_URL } from '@/lib/api';
+import { api, API_URL } from '@/lib/api';
+import { ProductImageEditor } from '@/components/admin/ProductImageEditor';
 import { EmptyState, Icon, StatusBadge } from '@/components/ui';
 
 export default function AdminProductsPage() {
@@ -10,7 +11,7 @@ export default function AdminProductsPage() {
   const [q, setQ] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
-  const [form, setForm] = useState<any>({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', imageUrl: '', isActive: true, isFeatured: false });
+  const [form, setForm] = useState<any>({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', images: [], isActive: true, isFeatured: false });
   const [categories, setCategories] = useState<any[]>([]);
   const [uploading, setUploading] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
@@ -26,24 +27,11 @@ export default function AdminProductsPage() {
   const create = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setMsg('');
     try {
-      const payload = { ...form, images: form.imageUrl ? [{ url: form.imageUrl, alt: form.name, isPrimary: true, sortOrder: 0 }] : [], tags: [] };
-      delete payload.imageUrl;
-      await api('/admin/products', { method: 'POST', json: payload });
+      await api('/admin/products', { method: 'POST', json: { ...form, tags: [] } });
       setMsg('Product created. Open it to add age variants.');
-      setForm({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', imageUrl: '', isActive: true, isFeatured: false });
+      setForm({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', images: [], isActive: true, isFeatured: false });
       load();
     } catch (e: any) { setErr(e.message); }
-  };
-
-  const onImageUpload = async (file: File | null) => {
-    if (!file) return;
-    setErr(''); setMsg(''); setUploading(true);
-    try {
-      const res = await uploadFile('/admin/uploads/image', file);
-      setForm((f: any) => ({ ...f, imageUrl: res.url }));
-      setMsg('Image uploaded. URL filled in.');
-    } catch (e: any) { setErr(e.message || 'Image upload failed'); }
-    finally { setUploading(false); }
   };
 
   const runCsv = async (dryRun: boolean) => {
@@ -73,16 +61,13 @@ export default function AdminProductsPage() {
           <div><label className="label" htmlFor="ap-name">Name</label><input id="ap-name" className="input" value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required /></div>
           <div><label className="label" htmlFor="ap-cat">Category</label><select id="ap-cat" className="select" value={form.category} onChange={e=>setForm({...form,category:e.target.value})} required><option value="">Select category</option>{categories.map((c:any)=><option key={c._id} value={c._id}>{c.name}</option>)}</select></div>
           <div><label className="label" htmlFor="ap-gender">Gender</label><select id="ap-gender" className="select" value={form.gender} onChange={e=>setForm({...form,gender:e.target.value})}><option value="unisex">Unisex</option><option value="boys">Boys</option><option value="girls">Girls</option></select></div>
-          <div>
-            <label className="label" htmlFor="ap-img">Image (upload or URL)</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <input id="ap-img" className="input" style={{ flex: 1, minWidth: 180 }} value={form.imageUrl} onChange={e=>setForm({...form,imageUrl:e.target.value})} placeholder="https://... or upload" />
-              <label className="admin-upload">
-                {uploading ? 'Uploading…' : 'Upload'}
-                <input type="file" accept="image/*" disabled={uploading} onChange={e=>onImageUpload(e.target.files?.[0] || null)} />
-              </label>
-            </div>
-            {form.imageUrl && <p className="subtle" style={{ marginTop: 6, fontSize: '.76rem', wordBreak: 'break-all' }}>Using: {form.imageUrl}</p>}
+          <div className="span-2">
+            <ProductImageEditor
+              images={form.images}
+              altText={form.name || 'Product image'}
+              onChange={images => setForm((current: any) => ({ ...current, images }))}
+              onBusyChange={setUploading}
+            />
           </div>
           <div className="span-2"><label className="label" htmlFor="ap-short">Short description</label><input id="ap-short" className="input" value={form.shortDescription} onChange={e=>setForm({...form,shortDescription:e.target.value})} /></div>
           <div className="span-2"><label className="label" htmlFor="ap-desc">Description</label><textarea id="ap-desc" className="textarea" value={form.description} onChange={e=>setForm({...form,description:e.target.value})} /></div>
@@ -90,7 +75,7 @@ export default function AdminProductsPage() {
             <label className="admin-check"><input type="checkbox" checked={form.isActive} onChange={e=>setForm({...form,isActive:e.target.checked})} /> Active</label>
             <label className="admin-check"><input type="checkbox" checked={form.isFeatured} onChange={e=>setForm({...form,isFeatured:e.target.checked})} /> Featured</label>
           </div>
-          <div className="span-2"><button className="btn btn-primary" type="submit">Create product <Icon name="plus" size={16} /></button></div>
+          <div className="span-2"><button className="btn btn-primary" type="submit" disabled={uploading}>Create product <Icon name="plus" size={16} /></button></div>
         </form>
       </section>
 
@@ -106,13 +91,21 @@ export default function AdminProductsPage() {
           <div style={{ marginTop: 18, fontSize: '.9rem' }}>
             <div className="admin-notif">
               <p style={{ fontWeight: 700 }}>{csvResult.dryRun ? 'Preview result' : 'Import result'}</p>
-              <p className="muted" style={{ marginTop: 4 }}>Rows: {csvResult.summary?.totalRows} · Products created: {csvResult.summary?.createdProducts} · Products updated: {csvResult.summary?.updatedProducts} · Variants created: {csvResult.summary?.createdVariants} · Variants updated: {csvResult.summary?.updatedVariants} · Errors: {csvResult.summary?.errorCount}</p>
+              <p className="muted" style={{ marginTop: 4 }}>Rows: {csvResult.summary?.totalRows} · Ready: {csvResult.summary?.readyRows} · Imported: {csvResult.summary?.importedRows} · Skipped: {csvResult.summary?.skippedRows} · Failed: {csvResult.summary?.failedRows}</p>
             </div>
             {csvResult.errors?.length > 0 && (
               <div className="notice notice--error" style={{ marginTop: 10, flexDirection: 'column', gap: 6 }}>
                 <strong>Row errors</strong>
                 <ul style={{ paddingLeft: 18, margin: 0 }}>
                   {csvResult.errors.slice(0,20).map((er:any, i:number)=><li key={i}>Row {er.row}{er.sku ? ` (${er.sku})` : ''}: {er.message}</li>)}
+                </ul>
+              </div>
+            )}
+            {csvResult.skipped?.length > 0 && (
+              <div className="admin-notif" style={{ marginTop: 10 }}>
+                <strong>Skipped rows</strong>
+                <ul style={{ paddingLeft: 18, margin: '6px 0 0' }}>
+                  {csvResult.skipped.slice(0,20).map((row:any, i:number)=><li key={i}>Row {row.row}{row.sku ? ` (${row.sku})` : ''}: {row.message}</li>)}
                 </ul>
               </div>
             )}

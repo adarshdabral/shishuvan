@@ -18,7 +18,21 @@ function hasValidImageSignature(filePath, mime) {
     default: return false;
   }
 }
-function cleanup(file) { try { fs.unlinkSync(file.path); } catch {} }
+function cleanup(file) {
+  try {
+    fs.unlinkSync(file.path);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+}
+
+function cleanupAll(files) {
+  const errors = [];
+  for (const file of files) {
+    try { cleanup(file); } catch (error) { errors.push(error); }
+  }
+  if (errors.length) throw new AggregateError(errors, 'Could not clean up rejected image uploads');
+}
 
 export function ensureUploadsDir() {
   const dir = path.resolve(process.cwd(), 'uploads');
@@ -55,21 +69,27 @@ export async function uploadImage(_req, res) {
 export async function uploadImages(_req, res) {
   const files = _req.files || [];
   if (!files.length) throw new HttpError(400, 'At least one image file is required (field name: files)');
-  const uploaded = [];
-  for (const file of files) {
-    if (!IMAGE_MIME.has(file.mimetype) || !hasValidImageSignature(file.path, file.mimetype)) {
-      cleanup(file);
-      throw new HttpError(400, `Invalid image file: ${file.originalname}. Only valid jpg, png, webp, gif, avif files are allowed.`);
-    }
+  let invalidFile;
+  try {
+    invalidFile = files.find(file => !IMAGE_MIME.has(file.mimetype) || !hasValidImageSignature(file.path, file.mimetype));
+  } catch (error) {
+    cleanupAll(files);
+    throw error;
+  }
+  if (invalidFile) {
+    cleanupAll(files);
+    throw new HttpError(400, `Invalid image file: ${invalidFile.originalname}. Only valid jpg, png, webp, gif, avif files are allowed.`);
+  }
+  const uploaded = files.map(file => {
     const url = fileToPublicUrl(file.filename);
-    uploaded.push({
+    return {
       filename: file.filename,
       originalName: file.originalname,
       mimeType: file.mimetype,
       size: file.size,
       url,
       path: url,
-    });
-  }
+    };
+  });
   res.status(201).json({ success: true, files: uploaded });
 }

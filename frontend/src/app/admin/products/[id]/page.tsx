@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { AdminShell } from '@/components/AdminShell';
 import { api, uploadFile } from '@/lib/api';
+import { ProductImageEditor } from '@/components/admin/ProductImageEditor';
 import { EmptyState, Icon, LoadingState } from '@/components/ui';
 
 export default function AdminProductDetailPage() {
@@ -27,23 +28,12 @@ export default function AdminProductDetailPage() {
       const p = data.product;
       await api(`/admin/products/${p._id}`, { method: 'PUT', json: {
         name: p.name, description: p.description, shortDescription: p.shortDescription, category: p.category?._id || p.category,
-        gender: p.gender, images: p.images, isActive: p.isActive, isFeatured: p.isFeatured, specifications: p.specifications || [], tags: p.tags || []
+        gender: p.gender, images: (p.images || []).map((image: any, index: number) => ({ ...image, isPrimary: index === 0, sortOrder: index })),
+        isActive: p.isActive, isFeatured: p.isFeatured, specifications: p.specifications || [], tags: p.tags || []
       }});
       setMsg('Product saved.');
       load();
     } catch (e:any) { setErr(e.message); }
-  };
-
-  const uploadProductImage = async (file: File | null) => {
-    if (!file) return;
-    setUploading(true); setErr('');
-    try {
-      const res = await uploadFile('/admin/uploads/image', file);
-      const p = data.product;
-      setData({ ...data, product: { ...p, images: [{ url: res.url, alt: p.name, isPrimary: true, sortOrder: 0 }, ...(p.images || []).slice(1)] } });
-      setMsg('Image uploaded. Save the product to persist.');
-    } catch (e:any) { setErr(e.message || 'Upload failed'); }
-    finally { setUploading(false); }
   };
 
   const addVariant = async (e: React.FormEvent) => {
@@ -104,16 +94,13 @@ export default function AdminProductDetailPage() {
           <div><label className="label" htmlFor="pd-name">Name</label><input id="pd-name" className="input" value={p.name} onChange={e=>setData({...data, product:{...p, name:e.target.value}})} /></div>
           <div><label className="label" htmlFor="pd-cat">Category</label><select id="pd-cat" className="select" value={p.category?._id || p.category} onChange={e=>setData({...data, product:{...p, category:e.target.value}})}>{categories.map((c:any)=><option key={c._id} value={c._id}>{c.name}</option>)}</select></div>
           <div><label className="label" htmlFor="pd-gender">Gender</label><select id="pd-gender" className="select" value={p.gender} onChange={e=>setData({...data, product:{...p, gender:e.target.value}})}><option value="unisex">Unisex</option><option value="boys">Boys</option><option value="girls">Girls</option></select></div>
-          <div>
-            <label className="label" htmlFor="pd-img">Primary image (upload or URL)</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <input id="pd-img" className="input" style={{ flex: 1, minWidth: 180 }} value={p.images?.[0]?.url || ''} onChange={e=>setData({...data, product:{...p, images:[{ url:e.target.value, alt:p.name, isPrimary:true, sortOrder:0 }]}})} />
-              <label className="admin-upload">
-                {uploading ? 'Uploading…' : 'Upload'}
-                <input type="file" accept="image/*" disabled={uploading} onChange={e=>uploadProductImage(e.target.files?.[0] || null)} />
-              </label>
-            </div>
-            {p.images?.[0]?.url && <img src={p.images[0].url} alt="Preview" className="preview-thumb" />}
+          <div className="span-2">
+            <ProductImageEditor
+              images={p.images || []}
+              altText={p.name || 'Product image'}
+              onChange={images => setData((current: any) => ({ ...current, product: { ...current.product, images } }))}
+              onBusyChange={setUploading}
+            />
           </div>
           <div className="span-2"><label className="label" htmlFor="pd-short">Short description</label><input id="pd-short" className="input" value={p.shortDescription||''} onChange={e=>setData({...data, product:{...p, shortDescription:e.target.value}})} /></div>
           <div className="span-2"><label className="label" htmlFor="pd-desc">Description</label><textarea id="pd-desc" className="textarea" value={p.description||''} onChange={e=>setData({...data, product:{...p, description:e.target.value}})} /></div>
@@ -121,7 +108,7 @@ export default function AdminProductDetailPage() {
             <label className="admin-check"><input type="checkbox" checked={!!p.isActive} onChange={e=>setData({...data, product:{...p, isActive:e.target.checked}})} /> Active</label>
             <label className="admin-check"><input type="checkbox" checked={!!p.isFeatured} onChange={e=>setData({...data, product:{...p, isFeatured:e.target.checked}})} /> Featured</label>
           </div>
-          <div className="span-2"><button className="btn btn-primary" type="submit">Save product <Icon name="check" size={16} /></button></div>
+          <div className="span-2"><button className="btn btn-primary" type="submit" disabled={uploading}>Save product <Icon name="check" size={16} /></button></div>
         </div>
       </form>
 

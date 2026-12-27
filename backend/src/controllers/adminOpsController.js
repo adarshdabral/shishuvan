@@ -16,6 +16,7 @@ import { roundMoney } from '../utils/pricing.js';
 import { invalidateDiscountCache } from '../services/discountService.js';
 import { getStoreSettings, updateStoreSettings } from '../services/settingsService.js';
 import { getHomeContentRecord, saveHomeContent, resetHomeContent } from '../services/homeContentService.js';
+import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 
 // ---------- ORDERS ----------
 const allowedTransitions = {
@@ -59,46 +60,63 @@ export async function getOrder(req, res) {
 export async function updateOrderStatus(req, res) {
   const schema = z.object({ status: z.string(), note: z.string().optional().default('') });
   const { status, note } = schema.parse(req.body);
-  const order = await Order.findById(req.params.id);
-  if (!order) throw new HttpError(404, 'Order not found');
-  const allowed = allowedTransitions[order.fulfillmentStatus] || [];
-  if (!allowed.includes(status)) throw new HttpError(400, `Cannot change status from ${order.fulfillmentStatus} to ${status}`);
+  let order;
+  await withOptionalTransaction(async (session) => {
+    const orderQuery = Order.findById(req.params.id);
+    if (session) orderQuery.session(session);
+    order = await orderQuery;
+    if (!order) throw new HttpError(404, 'Order not found');
+    const allowed = allowedTransitions[order.fulfillmentStatus] || [];
+    if (!allowed.includes(status)) throw new HttpError(400, `Cannot change status from ${order.fulfillmentStatus} to ${status}`);
 
-  // If cancelling, release reserved stock (only if it was reserved at placement and not already released)
-  if (status === 'cancelled') {
-    const wasReserved = ['pending_payment','confirmed','processing','packed'].includes(order.fulfillmentStatus);
-    if (wasReserved) {
-      for (const item of order.items) {
-        const variant = await ProductVariant.findById(item.variant);
-        if (variant) {
-          const prev = variant.stock;
-          variant.stock = prev + item.quantity;
-          await variant.save();
-          await InventoryMovement.create({
-            product: item.product, variant: item.variant, sku: item.sku,
-            previousQuantity: prev, newQuantity: variant.stock, delta: item.quantity,
-            reason: `Stock released due to order cancellation (${order.orderNumber})`,
-            type: 'order_release', actor: req.user._id, order: order._id
-          });
+    if (status === 'cancelled') {
+      const eligibleForRelease = ['pending_payment', 'confirmed', 'processing', 'packed'].includes(order.fulfillmentStatus);
+      if ((order.inventoryStatus || 'reserved') === 'reserved') {
+        if (eligibleForRelease) {
+          for (const item of order.items) {
+            const variantQuery = ProductVariant.findById(item.variant);
+            if (session) variantQuery.session(session);
+            const variant = await variantQuery;
+            if (!variant) throw new HttpError(409, `Cannot release stock for missing variant ${item.sku}`);
+            const updated = await ProductVariant.findOneAndUpdate(
+              { _id: variant._id },
+              { $inc: { stock: item.quantity } },
+              { new: true, ...(session ? { session } : {}) }
+            );
+            if (!updated) throw new HttpError(409, `Stock could not be released for ${item.sku}`);
+            await InventoryMovement.create([{
+              product: item.product, variant: item.variant, sku: item.sku,
+              previousQuantity: updated.stock - item.quantity, newQuantity: updated.stock, delta: item.quantity,
+              reason: `Stock released due to order cancellation (${order.orderNumber})`,
+              type: 'order_release', actor: req.user._id, order: order._id,
+            }], session ? { session } : {});
+          }
+          order.inventoryStatus = 'released';
+        } else {
+          order.inventoryStatus = 'committed';
+        }
+      }
+      order.cancelledAt = new Date();
+    }
+
+    if (status === 'delivered') {
+      order.deliveredAt = new Date();
+      if ((order.inventoryStatus || 'reserved') === 'reserved') order.inventoryStatus = 'committed';
+      if (order.paymentStatus === 'paid') {
+        for (const item of order.items) {
+          await Product.findByIdAndUpdate(
+            item.product,
+            { $inc: { totalSold: item.quantity } },
+            session ? { session } : {}
+          );
         }
       }
     }
-    order.cancelledAt = new Date();
-  }
 
-  // If delivered, mark deliveredAt and increment product totalSold (count only delivered/paid-realised sales)
-  if (status === 'delivered') {
-    order.deliveredAt = new Date();
-    if (order.paymentStatus === 'paid') {
-      for (const item of order.items) {
-        await Product.findByIdAndUpdate(item.product, { $inc: { totalSold: item.quantity } });
-      }
-    }
-  }
-
-  order.fulfillmentStatus = status;
-  order.statusHistory.push({ status, note, actor: req.user._id, at: new Date() });
-  await order.save();
+    order.fulfillmentStatus = status;
+    order.statusHistory.push({ status, note, actor: req.user._id, at: new Date() });
+    await order.save(session ? { session } : {});
+  });
   await ActivityLog.create({ actor: req.user._id, action: 'order_status_update', entityType: 'Order', entityId: order._id.toString(), summary: `Order ${order.orderNumber} status changed to ${status}` });
   await Notification.create({ type: status === 'cancelled' ? 'cancellation' : 'order_update', title: `Order ${order.orderNumber} updated`, message: `Status changed to ${status}. ${note || ''}`.trim(), link: `/admin/orders/${order._id}` });
   res.json({ success: true, order });
@@ -107,22 +125,52 @@ export async function updateOrderStatus(req, res) {
 export async function updatePaymentStatus(req, res) {
   const schema = z.object({ status: z.enum(['pending','paid','failed','refund_pending','partially_refunded','refunded']), note: z.string().optional().default('') });
   const { status, note } = schema.parse(req.body);
-  const order = await Order.findById(req.params.id);
-  if (!order) throw new HttpError(404, 'Order not found');
+  let order;
+  await withOptionalTransaction(async (session) => {
+    const orderQuery = Order.findById(req.params.id);
+    if (session) orderQuery.session(session);
+    order = await orderQuery;
+    if (!order) throw new HttpError(404, 'Order not found');
 
-  // Guard: do not mark paid unless explicitly set by admin (and Cashfree is disabled; this is manual reconciliation only)
-  // We allow admin to record paid for offline reconciliation, but we log it clearly.
-  order.paymentStatus = status;
-  if (status === 'paid' && order.fulfillmentStatus === 'pending_payment') {
-    order.fulfillmentStatus = 'confirmed';
-    order.statusHistory.push({ status: 'confirmed', note: 'Payment marked as paid. Order confirmed.', actor: req.user._id, at: new Date() });
-  }
-  await order.save();
-  await Payment.findOneAndUpdate(
-    { order: order._id },
-    { status, verifiedAt: status === 'paid' ? new Date() : undefined, rawResponse: { note, updatedByAdmin: String(req.user._id), at: new Date().toISOString() } },
-    { sort: { createdAt: -1 } }
-  );
+    if (status === 'refunded' && (order.inventoryStatus || 'reserved') === 'reserved') {
+      const eligibleForRelease = ['pending_payment', 'confirmed', 'processing', 'packed'].includes(order.fulfillmentStatus);
+      if (eligibleForRelease) {
+        for (const item of order.items) {
+          const variantQuery = ProductVariant.findById(item.variant);
+          if (session) variantQuery.session(session);
+          const variant = await variantQuery;
+          if (!variant) throw new HttpError(409, `Cannot release stock for missing variant ${item.sku}`);
+          const updated = await ProductVariant.findOneAndUpdate(
+            { _id: variant._id },
+            { $inc: { stock: item.quantity } },
+            { new: true, ...(session ? { session } : {}) }
+          );
+          if (!updated) throw new HttpError(409, `Stock could not be released for ${item.sku}`);
+          await InventoryMovement.create([{
+            product: item.product, variant: item.variant, sku: item.sku,
+            previousQuantity: updated.stock - item.quantity, newQuantity: updated.stock, delta: item.quantity,
+            reason: `Stock released due to refund (${order.orderNumber})`,
+            type: 'order_release', actor: req.user._id, order: order._id,
+          }], session ? { session } : {});
+        }
+        order.inventoryStatus = 'released';
+      } else if (['shipped', 'out_for_delivery', 'delivered', 'returned'].includes(order.fulfillmentStatus)) {
+        order.inventoryStatus = 'committed';
+      }
+    }
+
+    order.paymentStatus = status;
+    if (status === 'paid' && order.fulfillmentStatus === 'pending_payment') {
+      order.fulfillmentStatus = 'confirmed';
+      order.statusHistory.push({ status: 'confirmed', note: 'Payment marked as paid. Order confirmed.', actor: req.user._id, at: new Date() });
+    }
+    await order.save(session ? { session } : {});
+    await Payment.findOneAndUpdate(
+      { order: order._id },
+      { status, verifiedAt: status === 'paid' ? new Date() : undefined, rawResponse: { note, updatedByAdmin: String(req.user._id), at: new Date().toISOString() } },
+      { sort: { createdAt: -1 }, ...(session ? { session } : {}) }
+    );
+  });
   await ActivityLog.create({ actor: req.user._id, action: 'payment_status_update', entityType: 'Order', entityId: order._id.toString(), summary: `Order ${order.orderNumber} payment status changed to ${status}. ${note}` });
   await Notification.create({ type: 'payment_status', title: `Payment status updated`, message: `Order ${order.orderNumber} payment is now ${status}.`, link: `/admin/orders/${order._id}` });
   res.json({ success: true, order });

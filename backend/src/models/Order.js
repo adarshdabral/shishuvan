@@ -50,6 +50,7 @@ const orderSchema = new mongoose.Schema({
   currency: { type: String, default: 'INR' },
   paymentStatus: { type: String, enum: ['pending', 'paid', 'failed', 'refund_pending', 'partially_refunded', 'refunded'], default: 'pending', index: true },
   fulfillmentStatus: { type: String, enum: ['pending_payment', 'confirmed', 'processing', 'packed', 'shipped', 'out_for_delivery', 'delivered', 'cancelled', 'returned'], default: 'pending_payment', index: true },
+  inventoryStatus: { type: String, enum: ['reserved', 'released', 'committed'], default: 'reserved', index: true },
   statusHistory: [statusHistorySchema],
   paymentMethod: { type: String, default: 'cashfree' },
   paymentProvider: { type: String, default: 'cashfree' },

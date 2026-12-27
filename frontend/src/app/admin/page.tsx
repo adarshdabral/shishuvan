@@ -34,6 +34,7 @@ export default function AdminOverviewPage() {
     { label: 'Cancelled orders', value: k.cancelledOrders || 0 },
     { label: 'Refunded amount', value: formatINR(k.refundedAmount || 0) },
     { label: 'Active products', value: k.totalActiveProducts || 0 },
+    { label: 'Total stock', value: k.totalStock || 0 },
     { label: 'Inactive products', value: k.inactiveProducts || 0 },
     { label: 'Total variants', value: k.totalVariants || 0 },
     { label: 'Low stock variants', value: k.lowStockVariants || 0 },

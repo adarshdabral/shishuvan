@@ -93,6 +93,7 @@ before(async () => {
     Product: (await import('../src/models/Product.js')).Product,
     ProductVariant: (await import('../src/models/ProductVariant.js')).ProductVariant,
     Coupon: (await import('../src/models/Coupon.js')).Coupon,
+    InventoryMovement: (await import('../src/models/InventoryMovement.js')).InventoryMovement,
     HomeContent: (await import('../src/models/Content.js')).HomeContent,
     CarouselItem: (await import('../src/models/Content.js')).CarouselItem,
     FAQ: (await import('../src/models/Content.js')).FAQ,
@@ -370,6 +371,28 @@ test('upload validates magic bytes and serves immutable cache headers', async ()
   assert.equal((await req('/uploads/does-not-exist.png')).status, 404);
 });
 
+test('multi-image upload validates the entire batch and removes partial files on rejection', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
+  const uploadsDir = path.resolve(process.cwd(), 'uploads');
+  const existingFiles = new Set(fs.readdirSync(uploadsDir));
+  const form = new FormData();
+  form.append('files', new Blob([png], { type: 'image/png' }), 'valid-first.png');
+  form.append('files', new Blob(['not an image'], { type: 'image/png' }), 'invalid-second.png');
+  const response = await req('/api/admin/uploads/images', { method: 'POST', cookie: adminCookie, body: form });
+  assert.equal(response.status, 400);
+  const createdFiles = fs.readdirSync(uploadsDir).filter(file => !existingFiles.has(file));
+  for (const file of createdFiles) uploadedFiles.push(path.join(uploadsDir, file));
+  assert.deepEqual(createdFiles, []);
+
+  const validForm = new FormData();
+  validForm.append('files', new Blob([png], { type: 'image/png' }), 'first.png');
+  validForm.append('files', new Blob([png], { type: 'image/png' }), 'second.png');
+  const validResponse = await req('/api/admin/uploads/images', { method: 'POST', cookie: adminCookie, body: validForm });
+  assert.equal(validResponse.status, 201);
+  assert.equal(validResponse.data.files.length, 2);
+  for (const file of validResponse.data.files) uploadedFiles.push(path.resolve(uploadsDir, file.filename));
+});
+
 test('cart, coupon, server-side pricing, checkout stock reservation and payment reconciliation', async () => {
   const add = await req('/api/cart/items', {
     method: 'POST', cookie: customerCookie,
@@ -402,6 +425,7 @@ test('cart, coupon, server-side pricing, checkout stock reservation and payment 
 
   const variantAfter = await models.ProductVariant.findById(variantId);
   assert.equal(variantAfter.stock, 8);
+  assert.ok(await models.InventoryMovement.findOne({ order: orderId, type: 'order_reserve' }));
   assert.equal((await req('/api/cart', { cookie: customerCookie })).data.cart.items.length, 0);
 
   const reconcile = await req(`/api/admin/orders/${orderId}/payment`, {
@@ -414,6 +438,185 @@ test('cart, coupon, server-side pricing, checkout stock reservation and payment 
   const myOrders = await req('/api/orders/my', { cookie: customerCookie });
   assert.equal(myOrders.status, 200);
   assert.ok(myOrders.data.orders.some(o => o._id === orderId));
+});
+
+test('eligible refunds and cancellations release reserved stock exactly once', async () => {
+  const refunded = await req(`/api/admin/orders/${orderId}/payment`, {
+    method: 'PATCH', cookie: adminCookie, json: { status: 'refunded', note: 'Refunded before fulfillment' },
+  });
+  assert.equal(refunded.status, 200, JSON.stringify(refunded.data));
+  assert.equal(refunded.data.order.inventoryStatus, 'released');
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 10);
+
+  const duplicateRefund = await req(`/api/admin/orders/${orderId}/payment`, {
+    method: 'PATCH', cookie: adminCookie, json: { status: 'refunded', note: 'Duplicate refund event' },
+  });
+  assert.equal(duplicateRefund.status, 200);
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 10);
+
+  await req('/api/cart/items', {
+    method: 'POST', cookie: customerCookie,
+    json: { productId, variantId, quantity: 1 },
+  });
+  const checkout = await req('/api/orders/checkout', {
+    method: 'POST', cookie: customerCookie,
+    json: {
+      shippingAddress: {
+        fullName: 'Test Parent', phone: '9876543210', email: 'customer@test.local',
+        line1: '12 Test Street', city: 'Mumbai', state: 'MH', pincode: '400001',
+      },
+    },
+  });
+  assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 9);
+
+  const cancelled = await req(`/api/admin/orders/${checkout.data.order._id}/status`, {
+    method: 'PATCH', cookie: adminCookie, json: { status: 'cancelled', note: 'Customer cancellation' },
+  });
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.data));
+  assert.equal(cancelled.data.order.inventoryStatus, 'released');
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 10);
+
+  const duplicateCancellation = await req(`/api/admin/orders/${checkout.data.order._id}/status`, {
+    method: 'PATCH', cookie: adminCookie, json: { status: 'cancelled' },
+  });
+  assert.equal(duplicateCancellation.status, 400);
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 10);
+
+  await req('/api/cart/items', { method: 'POST', cookie: customerCookie, json: { productId, variantId, quantity: 1 } });
+  const shippedCheckout = await req('/api/orders/checkout', {
+    method: 'POST', cookie: customerCookie,
+    json: {
+      shippingAddress: {
+        fullName: 'Test Parent', phone: '9876543210', email: 'customer@test.local',
+        line1: '12 Test Street', city: 'Mumbai', state: 'MH', pincode: '400001',
+      },
+    },
+  });
+  assert.equal(shippedCheckout.status, 201);
+  for (const status of ['confirmed', 'processing', 'packed', 'shipped']) {
+    const updated = await req(`/api/admin/orders/${shippedCheckout.data.order._id}/status`, {
+      method: 'PATCH', cookie: adminCookie, json: { status },
+    });
+    assert.equal(updated.status, 200, JSON.stringify(updated.data));
+  }
+  const shippedRefund = await req(`/api/admin/orders/${shippedCheckout.data.order._id}/payment`, {
+    method: 'PATCH', cookie: adminCookie, json: { status: 'refunded', note: 'Refund after shipment' },
+  });
+  assert.equal(shippedRefund.status, 200);
+  assert.equal(shippedRefund.data.order.inventoryStatus, 'committed');
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 9);
+  await models.ProductVariant.updateOne({ _id: variantId }, { $set: { stock: 10 } });
+});
+
+test('inventory list, dashboard counts, atomic stock operations, and reason history are available to admins', async () => {
+  const inventory = await req('/api/admin/inventory', { cookie: adminCookie });
+  assert.equal(inventory.status, 200, JSON.stringify(inventory.data));
+  assert.equal(inventory.data.summary.totalStock, 10);
+  assert.equal(inventory.data.summary.totalVariants, 2);
+  assert.equal(inventory.data.items[0].sku, 'INT-ROM-12M');
+  assert.equal((await req('/api/admin/inventory', { cookie: customerCookie })).status, 403);
+  const dashboard = await req('/api/admin/dashboard', { cookie: adminCookie });
+  assert.equal(dashboard.status, 200);
+  assert.equal(dashboard.data.kpis.totalStock, 10);
+  assert.equal(dashboard.data.kpis.lowStockCount, dashboard.data.kpis.lowStockVariants);
+
+  const add = await req('/api/admin/inventory/adjust', {
+    method: 'POST', cookie: adminCookie, json: { variantId, operation: 'add', quantity: 3, reason: 'Restock delivery' },
+  });
+  assert.equal(add.status, 200, JSON.stringify(add.data));
+  assert.equal(add.data.variant.stock, 13);
+
+  const deduct = await req('/api/admin/inventory/adjust', {
+    method: 'POST', cookie: adminCookie, json: { variantId, operation: 'deduct', quantity: 2, reason: 'Damaged units' },
+  });
+  assert.equal(deduct.status, 200, JSON.stringify(deduct.data));
+  assert.equal(deduct.data.variant.stock, 11);
+
+  const set = await req('/api/admin/inventory/adjust', {
+    method: 'POST', cookie: adminCookie, json: { variantId, operation: 'set', quantity: 10, reason: 'Cycle count correction' },
+  });
+  assert.equal(set.status, 200, JSON.stringify(set.data));
+
+  const threshold = await req(`/api/admin/variants/${variantId}`, {
+    method: 'PUT', cookie: adminCookie, json: { lowStockThreshold: 10 },
+  });
+  assert.equal(threshold.status, 200);
+  const lowStock = await req('/api/admin/inventory?status=low', { cookie: adminCookie });
+  assert.equal(lowStock.status, 200);
+  assert.equal(lowStock.data.items.length, 1);
+
+  const history = await req(`/api/admin/inventory/movements?variantId=${variantId}`, { cookie: adminCookie });
+  assert.equal(history.status, 200);
+  assert.ok(history.data.movements.some(m => m.reason === 'Restock delivery'));
+  assert.ok(history.data.movements.some(m => m.reason === 'Damaged units'));
+  assert.ok(history.data.movements.some(m => m.reason === 'Cycle count correction'));
+  await models.ProductVariant.updateOne({ _id: variantId }, { $set: { lowStockThreshold: 5 } });
+});
+
+test('product CSV resolves normalized category names and slugs and reports row outcomes', async () => {
+  const csv = [
+    'productName,productSlug,categorySlug,variantSku,ageGroupLabel,minAgeMonths,maxAgeMonths,price,stock',
+    'CSV Name Match,csv-name-match,"  BABY   CLOTHING  ",CSV-NAME-1,Newborn,0,3,500,4',
+    'CSV Slug Match,csv-slug-match,baby-clothing,CSV-SLUG-2,Newborn,0,3,600,5',
+    'Duplicate SKU,csv-duplicate,baby clothing,CSV-SLUG-2,Newborn,0,3,700,6',
+    'Unknown Category,csv-unknown,not-a-category,CSV-UNKNOWN,Newborn,0,3,700,6',
+    'Blank Price,csv-blank-price,baby-clothing,CSV-BLANK-PRICE,Newborn,0,3,,6',
+  ].join('\n');
+  const initialCategoryCount = await models.Category.countDocuments();
+
+  const upload = async (dryRun) => {
+    const form = new FormData();
+    form.append('file', new Blob([csv], { type: 'text/csv' }), 'products.csv');
+    return req(`/api/admin/csv/import?dryRun=${dryRun}`, { method: 'POST', cookie: adminCookie, body: form });
+  };
+  const preview = await upload(true);
+  assert.equal(preview.status, 200, JSON.stringify(preview.data));
+  assert.equal(preview.data.summary.readyRows, 2, JSON.stringify(preview.data));
+  assert.equal(preview.data.summary.skippedRows, 1);
+  assert.equal(preview.data.summary.failedRows, 2);
+  assert.equal(preview.data.preview.length, 2);
+  assert.ok(preview.data.errors.some(e => e.message.includes('Unknown category')));
+
+  const imported = await upload(false);
+  assert.equal(imported.status, 200, JSON.stringify(imported.data));
+  assert.equal(imported.data.summary.importedRows, 2, JSON.stringify(imported.data));
+  assert.equal(imported.data.summary.skippedRows, 1);
+  assert.equal(imported.data.summary.failedRows, 2);
+  assert.equal(await models.Category.countDocuments(), initialCategoryCount);
+});
+
+test('inventory CSV preview/import validates rows, records stock movements, and exports current stock', async () => {
+  const csv = [
+    'sku,stock,lowStockThreshold,reason',
+    'INT-ROM-12M,11,4,Quarterly count',
+    'UNKNOWN-SKU,2,1,Unknown SKU row',
+    'UPLOADED-IMAGE-SKU,,3,Missing quantity',
+  ].join('\n');
+  const upload = async (dryRun) => {
+    const form = new FormData();
+    form.append('file', new Blob([csv], { type: 'text/csv' }), 'inventory.csv');
+    return req(`/api/admin/inventory/import?dryRun=${dryRun}`, { method: 'POST', cookie: adminCookie, body: form });
+  };
+
+  const preview = await upload(true);
+  assert.equal(preview.status, 200, JSON.stringify(preview.data));
+  assert.equal(preview.data.summary.readyRows, 1);
+  assert.equal(preview.data.summary.failedRows, 2);
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 10);
+
+  const imported = await upload(false);
+  assert.equal(imported.status, 200, JSON.stringify(imported.data));
+  assert.equal(imported.data.summary.importedRows, 1);
+  assert.equal(imported.data.summary.failedRows, 2);
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 11);
+
+  const exportResponse = await req('/api/admin/inventory/export.csv', { cookie: adminCookie });
+  assert.equal(exportResponse.status, 200);
+  assert.match(exportResponse.headers.get('content-type') || '', /text\/csv/);
+  assert.match(exportResponse.data.text, /"INT-ROM-12M","Integration Romper"/);
+  assert.ok((await models.InventoryMovement.findOne({ variant: variantId, reason: 'Quarterly count' })));
+  await models.ProductVariant.updateOne({ _id: variantId }, { $set: { stock: 10, lowStockThreshold: 5 } });
 });
 
 test('security headers, CORS allowlist and 404 sanitization', async () => {

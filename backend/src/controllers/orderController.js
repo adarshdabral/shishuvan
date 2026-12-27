@@ -120,6 +120,7 @@ export async function checkout(req, res) {
       const grandTotal = roundMoney(Math.max(0, subtotal - couponDiscount + shippingCharge + extras.giftWrapCharge + extras.customMessageCharge));
 
       // Reserve stock atomically (decrement). Record movement.
+      const orderId = new mongoose.Types.ObjectId();
       for (const item of orderItems) {
         const updated = await ProductVariant.findOneAndUpdate(
           { _id: item.variant, stock: { $gte: item.quantity } },
@@ -137,6 +138,7 @@ export async function checkout(req, res) {
           reason: 'Stock reserved for order placement (pending payment)',
           type: 'order_reserve',
           actor: req.user._id,
+          order: orderId,
           note: 'Auto-reserved at checkout',
         }], { session });
       }
@@ -147,6 +149,7 @@ export async function checkout(req, res) {
         : 'Online payment is not yet available. Cashfree integration is pending KYC/merchant approval. No live transaction was initiated.';
 
       const [created] = await Order.create([{
+        _id: orderId,
         orderNumber,
         user: req.user._id,
         items: orderItems,
@@ -165,6 +168,7 @@ export async function checkout(req, res) {
         currency: 'INR',
         paymentStatus: 'pending',
         fulfillmentStatus: 'pending_payment',
+        inventoryStatus: 'reserved',
         statusHistory: [{ status: 'pending_payment', note: 'Order placed. Awaiting payment enablement/confirmation.', actor: req.user._id, at: new Date() }],
         paymentMethod: 'cashfree',
         paymentProvider: 'cashfree',

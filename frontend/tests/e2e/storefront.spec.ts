@@ -256,31 +256,36 @@ test.describe('authentication routing', () => {
     }
   });
 
-  test('admin can create a product with its uploaded same-origin image', async ({ page }) => {
+  test('admin can upload, reorder, set primary, and edit multiple product images', async ({ page }) => {
     await login(page, ADMIN, '/admin/products');
     await page.goto('/admin/products');
     await page.waitForLoadState('networkidle');
 
-    let uploadedFilename: string | undefined;
+    const uploadedFilenames: string[] = [];
     try {
       const uploadResponsePromise = page.waitForResponse(response => (
         response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === '/api/admin/uploads/image'
+        new URL(response.url()).pathname === '/api/admin/uploads/images'
       ));
-      await page.locator('input[type="file"]').first().setInputFiles({
-        name: 'product-image.png',
-        mimeType: 'image/png',
-        buffer: Buffer.from(
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
-          'base64'
-        ),
-      });
+      await page.getByLabel('Upload product images').setInputFiles([
+        {
+          name: 'product-image-one.png',
+          mimeType: 'image/png',
+          buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64'),
+        },
+        {
+          name: 'product-image-two.png',
+          mimeType: 'image/png',
+          buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64'),
+        },
+      ]);
       const uploadResponse = await uploadResponsePromise;
       expect(uploadResponse.status()).toBe(201);
       const uploadPayload = await uploadResponse.json();
-      uploadedFilename = uploadPayload.file.filename;
-      await expect(page.getByText('Image uploaded. URL filled in.')).toBeVisible();
-      await expect(page.locator('#ap-img')).toHaveValue(/^\/uploads\/[^/]+$/);
+      uploadedFilenames.push(...uploadPayload.files.map((file: any) => file.filename));
+      await expect(page.locator('.product-image-grid img')).toHaveCount(2);
+      await page.getByRole('button', { name: 'Set image 2 as primary' }).click();
+      await expect(page.locator('.product-image-grid img').first()).toHaveAttribute('src', uploadPayload.files[1].url);
 
       await page.locator('#ap-name').fill('E2E Product With Uploaded Image');
       await page.locator('#ap-cat').selectOption({ label: 'Baby Clothing' });
@@ -292,16 +297,51 @@ test.describe('authentication routing', () => {
       const createResponse = await createResponsePromise;
       const createPayload = await createResponse.json();
       expect(createResponse.status(), JSON.stringify(createPayload)).toBe(201);
-      expect(createPayload.product.images[0].url).toBe(uploadPayload.url);
+      expect(createPayload.product.images).toHaveLength(2);
+      expect(createPayload.product.images[0].url).toBe(uploadPayload.files[1].url);
+      expect(createPayload.product.images[0].isPrimary).toBe(true);
       await expect(page.getByText('Product created. Open it to add age variants.')).toBeVisible();
+
+      await page.goto(`/admin/products/${createPayload.product._id}`);
+      await expect(page.locator('.product-image-grid img')).toHaveCount(2);
+      await page.getByRole('button', { name: 'Move image 2 up' }).click();
+      const updateResponsePromise = page.waitForResponse(response => (
+        response.request().method() === 'PUT' &&
+        new URL(response.url()).pathname === `/api/admin/products/${createPayload.product._id}`
+      ));
+      await page.getByRole('button', { name: /Save product/ }).click();
+      const updateResponse = await updateResponsePromise;
+      const updatePayload = await updateResponse.json();
+      expect(updateResponse.status(), JSON.stringify(updatePayload)).toBe(200);
+      expect(updatePayload.product.images[0].url).toBe(uploadPayload.files[0].url);
+      expect(updatePayload.product.images[0].isPrimary).toBe(true);
     } finally {
-      if (uploadedFilename) {
-        await Promise.all([
-          rm(path.resolve(process.cwd(), 'uploads', uploadedFilename), { force: true }),
-          rm(path.resolve(process.cwd(), '../backend/uploads', uploadedFilename), { force: true }),
-        ]);
-      }
+      await Promise.all(uploadedFilenames.flatMap(filename => [
+        rm(path.resolve(process.cwd(), 'uploads', filename), { force: true }),
+        rm(path.resolve(process.cwd(), '../backend/uploads', filename), { force: true }),
+      ]));
     }
+  });
+
+  test('admin can search inventory and record a reasoned stock adjustment', async ({ page }) => {
+    await login(page, ADMIN, '/admin/inventory');
+    await page.goto('/admin/inventory');
+    await expect(page.getByRole('heading', { name: 'Stock by SKU' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Inventory summary' })).toBeVisible();
+
+    const inventoryPanel = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Stock by SKU' }) });
+    const inventoryRows = inventoryPanel.locator('.admin-table tbody tr');
+    const firstRow = inventoryRows.first();
+    await expect(firstRow).toBeVisible();
+    const skuLines = (await firstRow.locator('td').first().innerText()).split('\n');
+    const sku = skuLines[skuLines.length - 1]?.split('·')[0].trim() || '';
+    await firstRow.getByLabel('Reason for stock operation').fill('E2E inventory audit');
+    await firstRow.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('Stock updated and movement recorded.');
+
+    await page.getByLabel('Search inventory').fill(sku);
+    await expect(inventoryRows).toHaveCount(1);
+    await expect(inventoryRows.first()).toContainText(sku);
   });
 });
 

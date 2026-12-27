@@ -93,12 +93,14 @@ export async function dashboard(req, res) {
     .populate('product', 'name slug')
     .sort({ stock: 1 })
     .limit(10);
+  const totalStock = variants.filter(variant => variant.isActive).reduce((sum, variant) => sum + variant.stock, 0);
 
   res.json({
     success: true,
     kpis: {
       totalRevenue, totalOrders, avgOrderValue, productsSold, pendingOrders, deliveredOrders, cancelledOrders, refundedAmount,
       totalActiveProducts, inactiveProducts, totalVariants: variants.length, lowStockVariants, outOfStockVariants,
+      totalStock, lowStockCount: lowStockVariants, outOfStockCount: outOfStockVariants,
       totalCustomers, newCustomers: recentCustomers, returningCustomers, repeatPurchaseRate, avgCustomerOrderValue,
       newCustomersInRange
     },

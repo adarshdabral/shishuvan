@@ -9,9 +9,11 @@ import { dashboard } from '../controllers/adminController.js';
 import {
   listCategories, createCategory, updateCategory, deleteCategory,
   listProducts, getProduct, createProduct, updateProduct, deleteProduct,
-  createVariant, updateVariant, deleteVariant, adjustInventory, listInventoryMovements
+  createVariant, updateVariant, deleteVariant, listInventory, adjustInventory, listInventoryMovements
 } from '../controllers/adminProductController.js';
-import { downloadCsvTemplate, importProductsCsv } from '../controllers/adminCsvController.js';
+import {
+  downloadCsvTemplate, importProductsCsv, exportInventoryCsv, importInventoryCsv
+} from '../controllers/adminCsvController.js';
 import { uploadImage, uploadImages } from '../controllers/uploadController.js';
 import {
   listOrders, getOrder, updateOrderStatus, updatePaymentStatus,
@@ -89,8 +91,11 @@ router.put('/variants/:variantId', asyncHandler(updateVariant));
 router.delete('/variants/:variantId', asyncHandler(deleteVariant));
 
 // Inventory
+router.get('/inventory', asyncHandler(listInventory));
 router.post('/inventory/adjust', asyncHandler(adjustInventory));
 router.get('/inventory/movements', asyncHandler(listInventoryMovements));
+router.get('/inventory/export.csv', asyncHandler(exportInventoryCsv));
+router.post('/inventory/import', csvUpload.single('file'), asyncHandler(importInventoryCsv));
 
 // CSV
 router.get('/csv/template', asyncHandler(downloadCsvTemplate));
