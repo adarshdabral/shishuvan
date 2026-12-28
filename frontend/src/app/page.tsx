@@ -3,29 +3,11 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { api, formatINR } from '@/lib/api';
-import { BUSINESS_EMAIL, DEFAULT_HOME_CONTENT, useSiteContent, whatsappChatUrl, type HeadingGroup } from '@/lib/siteContent';
+import { BUSINESS_EMAIL, useSiteContent, whatsappChatUrl, type HeadingGroup } from '@/lib/siteContent';
 import { Icon, Toast, StarRow } from '@/components/ui';
 import { ProductCard } from '@/components/ProductCard';
 import { BrandStory, ClosingTransition, HeroVisualLayers, ProductShowcase } from '@/components/home/Scrollytelling';
-
-const FALLBACK_PRODUCTS = [
-  { _id: 'f1', name: 'Starlight Muslin Wrap Set', slug: '', shortDescription: 'Newborn · GOTS cotton muslin', displayVariant: { price: 1490 }, images: [{ url: '/images/ref/prod-muslin.webp' }], variants: [{ ageGroupLabel: '0–3M' }, { ageGroupLabel: '3–6M' }], isFeatured: true },
-  { _id: 'f2', name: 'Meadow Explorer Romper', slug: '', shortDescription: 'Toddlers · reinforced knees', displayVariant: { price: 1890 }, images: [{ url: '/images/ref/prod-romper.webp' }], variants: [{ ageGroupLabel: '1Y' }, { ageGroupLabel: '2Y' }], isFeatured: true },
-  { _id: 'f3', name: 'Garden Party Duo Set', slug: '', shortDescription: 'Big Kids · dress + blazer set', displayVariant: { price: 2990 }, images: [{ url: '/images/ref/prod-duo.webp' }], variants: [{ ageGroupLabel: '7Y' }, { ageGroupLabel: '9Y' }], isFeatured: true },
-  { _id: 'f4', name: 'Indigo Street Jacket', slug: '', shortDescription: 'Teens · oversized denim', displayVariant: { price: 3490 }, images: [{ url: '/images/ref/prod-jacket.webp' }], variants: [{ ageGroupLabel: '13Y' }, { ageGroupLabel: '15Y' }], isFeatured: true },
-];
-
-const FALLBACK_TESTIMONIALS = [
-  { _id: 't1', customerName: 'Ananya Sharma', message: 'The age-wise options made it so easy to find the right fit for my baby. Everything feels incredibly soft.', rating: 5, title: 'Mom of a 2-year-old' },
-  { _id: 't2', customerName: 'Rhea Mehta', message: 'Beautiful prints, thoughtful packaging and the gift note was such a lovely touch for my niece’s birthday.', rating: 5, title: 'Aunt of a 6-month-old' },
-  { _id: 't3', customerName: 'Priya Nair', message: 'Finally, kidswear that feels special without being scratchy or overdone. We keep coming back.', rating: 5, title: 'Mom of two' },
-];
-
-const FALLBACK_FAQS = [
-  { _id: 'f1', question: 'How do I choose the right age variant?', answer: 'Use the age filter on the shop page or select the age option on a product page. Each variant shows its own price and availability.' },
-  { _id: 'f2', question: 'Are prices different for different age groups?', answer: 'Yes. Each age variant is a separate option with its own price, stock, and availability, so you always see the correct price for the age you choose.' },
-  { _id: 'f3', question: 'Do I need an account to shop?', answer: 'No account is needed to browse or add items to your bag. Sign in or create an account at checkout, or to track your orders.' },
-];
+import { HomeImage } from '@/components/home/HomeImage';
 
 function safeHref(link: string | undefined, fallback = '/shop') {
   if (!link) return fallback;
@@ -62,17 +44,15 @@ function Heading({ group }: { group: HeadingGroup }) {
 }
 
 export default function HomePage() {
-  const { home, carousel, featured, testimonials: cmsTestimonials, faqs: cmsFaqs } = useSiteContent();
+  const { home, carousel, featured, testimonials, faqs, loading, error: contentError, refresh } = useSiteContent();
   const router = useRouter();
   const [stage, setStage] = useState(0);
   const [products, setProducts] = useState<any[]>([]);
-  const [catalogCategories, setCatalogCategories] = useState<any[]>([]);
   const [toast, setToast] = useState('');
   const highlightsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     api('/catalog/products?limit=8').then(r => setProducts(r.products || [])).catch(() => {});
-    api('/catalog/categories').then(r => setCatalogCategories(r.categories || [])).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -90,20 +70,25 @@ export default function HomePage() {
     gate(dest);
   };
 
-  const testimonials = cmsTestimonials.length ? cmsTestimonials : FALLBACK_TESTIMONIALS;
-  const faqs = cmsFaqs.length ? cmsFaqs : FALLBACK_FAQS;
   const featuredList = featured.length
     ? featured.map(f => f.product || f)
-    : (products.length ? products.slice(0, 4) : FALLBACK_PRODUCTS);
-  const stages = home.stages.items.length ? home.stages.items : DEFAULT_HOME_CONTENT.stages.items;
-  const categories = home.categories.items.length ? home.categories.items : DEFAULT_HOME_CONTENT.categories.items;
-  const values = home.values.items.length ? home.values.items : DEFAULT_HOME_CONTENT.values.items;
-  const currentStage = stages[Math.min(stage, stages.length - 1)];
-  const words = home.marquee.length ? home.marquee : DEFAULT_HOME_CONTENT.marquee;
+    : products.slice(0, 4);
+  const stages = home.stages.items;
+  const categories = home.categories.items;
+  const values = home.values.items;
+  const currentStage = stages.length ? stages[Math.min(stage, stages.length - 1)] : null;
+  const words = home.marquee;
   const whatsapp = whatsappChatUrl(home.siteLinks.whatsappUrl);
   const scrollHighlights = (dir: number) => highlightsRef.current?.scrollBy({ left: dir * 340, behavior: 'smooth' });
   const hero = home.hero;
   const stickerLines = hero.stickerText.split('\n');
+
+  if (loading) {
+    return <div className="home-loading" role="status"><span className="home-loading-spinner" aria-hidden="true" /><span>Loading the latest homepage content…</span></div>;
+  }
+  if (contentError) {
+    return <div className="home-error" role="alert"><p>{contentError}</p><button type="button" onClick={() => void refresh()}>Try again</button></div>;
+  }
 
   return (
     <div className="home">
@@ -146,7 +131,7 @@ export default function HomePage() {
       </div>
 
       {/* GROWING UP — interactive age selector */}
-      <section className="section-block" id="growing" style={{ background: currentStage.tint, transition: 'background .5s ease' }}>
+      <section className="section-block" id="growing" style={{ background: currentStage?.tint || 'rgb(var(--brand-50))', transition: 'background .5s ease' }}>
         <div className="wrap">
           <div className="section-head reveal">
             <div><Heading group={home.stages} />{home.stages.description && <p>{home.stages.description}</p>}</div>
@@ -168,12 +153,11 @@ export default function HomePage() {
           <div className="stage-showcase reveal">
             <div className="stage-visual">
               {stages.map((s, i) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={i} src={safeImage(s.img)} alt={`${s.name} clothing edit`} className={stage === i ? 'on' : ''} loading="lazy" />
+                <HomeImage key={i} src={safeImage(s.img)} alt={`${s.name} clothing edit`} className={`stage-image ${stage === i ? 'on' : ''}`} />
               ))}
-              <span className="stage-visual-tag"><Icon name="sparkle" size={15} /> {currentStage.name} · {currentStage.range}</span>
+              {currentStage && <span className="stage-visual-tag"><Icon name="sparkle" size={15} /> {currentStage.name} · {currentStage.range}</span>}
             </div>
-            <div className="stage-detail">
+            {currentStage && <div className="stage-detail">
               <span className="badge badge-brand">Sizes {currentStage.sizes}</span>
               <p className="stage-quote editorial">“{currentStage.quote}”</p>
               <h3>{currentStage.name} edits</h3>
@@ -181,7 +165,7 @@ export default function HomePage() {
               <a href={`/shop?ageGroup=${encodeURIComponent(currentStage.ageParam)}`}
                 onClick={gateLink(`/shop?ageGroup=${encodeURIComponent(currentStage.ageParam)}`)}
                 className="btn btn-dark">Shop {currentStage.name} <Icon name="arrow" size={17} /></a>
-            </div>
+            </div>}
           </div>
         </div>
       </section>
@@ -200,7 +184,6 @@ export default function HomePage() {
           <div className="bento-grid reveal stagger">
             {categories.map((c, i) => {
               const dest = `/shop?category=${encodeURIComponent(c.slug)}`;
-              const catalogImage = catalogCategories.find(category => category.slug === c.slug)?.image;
               return (
                 <a key={c.name} href={dest} onClick={gateLink(dest)} className={`bento-tile ${c.size} ${c.tone}`}>
                   <div className="bento-copy">
@@ -209,8 +192,7 @@ export default function HomePage() {
                     <p>{c.desc}</p>
                     <span className="bento-cta">Explore <Icon name="arrow" size={16} /></span>
                   </div>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={safeImage(catalogImage || c.img) || '/images/ref/col-newborn.webp'} alt={c.name} loading="lazy" />
+                  <HomeImage src={safeImage(c.img)} alt={c.name} className="bento-image" />
                 </a>
               );
             })}
@@ -234,8 +216,7 @@ export default function HomePage() {
                 const dest = safeHref(c.ctaLink);
                 return (
                   <article key={c._id} className="highlight-card card">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={safeImage(c.imageUrl)} alt={c.title || 'Seasonal highlight'} loading="lazy" />
+                    <HomeImage src={safeImage(c.imageUrl)} alt={c.title || 'Seasonal highlight'} className="highlight-image" />
                     <div className="highlight-copy">
                       {c.title && <h3>{c.title}</h3>}
                       {c.subtitle && <p className="muted">{c.subtitle}</p>}
@@ -276,8 +257,7 @@ export default function HomePage() {
                 ? <ProductCard key={p._id || i} product={p} onNotify={setToast} badge={i === 0 ? 'Bestseller' : undefined} />
                 : <div key={p._id || i} className="featured-fallback card" onClick={() => gate('/shop')} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') gate('/shop'); }}>
                     <div className="ff-img">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={safeImage(p.images?.[0]?.url)} alt={p.name} />
+                      <HomeImage src={safeImage(p.images?.[0]?.url)} alt={p.name} className="featured-image" />
                     </div>
                     <div className="ff-body">
                       <span className="badge badge-brand">Featured</span>
@@ -396,8 +376,6 @@ export default function HomePage() {
         .stage-tab.active strong { color: #fff; } .stage-tab.active span { color: rgb(var(--brand-200)); }
         .stage-showcase { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: clamp(24px, 4vw, 42px); align-items: center; }
         .stage-visual { border-radius: 30px; overflow: hidden; aspect-ratio: 4 / 4.4; position: relative; background: #fff; box-shadow: 0 22px 50px rgb(41 35 59 / .13); }
-        .stage-visual img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .5s ease; }
-        .stage-visual img.on { opacity: 1; }
         .stage-visual-tag { position: absolute; left: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 7px; padding: 9px 15px; border-radius: 99px; background: rgb(255 255 255 / .94); font-size: .8rem; font-weight: 700; color: var(--ink); }
         .stage-detail { padding: 8px 0; }
         .stage-quote { font-size: clamp(1.8rem, 3.4vw, 2.7rem); line-height: 1.15; margin: 18px 0 10px; color: rgb(var(--brand-700)); }
@@ -416,10 +394,6 @@ export default function HomePage() {
         .bento-copy h3 { font-size: 1.5rem; }
         .bento-copy p { font-size: .86rem; color: var(--ink2); }
         .bento-cta { margin-top: 6px; display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: .84rem; color: rgb(var(--brand-700)); }
-        .bento-tile img { position: absolute; right: 0; bottom: 0; width: 60%; height: 72%; object-fit: cover; object-position: top center; border-radius: 20px 0 0 0; transition: transform .5s; box-shadow: 0 12px 30px rgb(41 35 59 / .12); }
-        .bento-tile.big img { width: 74%; height: 58%; border-radius: 22px; right: 16px; top: 18px; bottom: auto; }
-        .bento-tile.wide img { width: 46%; height: 88%; }
-        .bento-tile:hover img { transform: scale(1.05); }
         .highlights-section { background: #fff; }
         .highlights-nav { display: flex; gap: 8px; }
         .highlights-nav button { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--ink); display: grid; place-items: center; cursor: pointer; }
@@ -427,15 +401,12 @@ export default function HomePage() {
         .highlights-nav button:hover { border-color: rgb(var(--brand-400)); color: rgb(var(--brand-700)); }
         .highlights-scroll { display: flex; gap: 18px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; }
         .highlight-card { flex: 0 0 min(340px, 84vw); overflow: hidden; padding: 0; display: flex; flex-direction: column; }
-        .highlight-card img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; display: block; }
         .highlight-copy { padding: 18px 20px 22px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
         .highlight-copy h3 { font-size: 1.22rem; }
         .highlight-copy p { font-size: .9rem; line-height: 1.55; }
         .home-product-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
         .featured-fallback { overflow: hidden; cursor: pointer; display: flex; flex-direction: column; }
         .ff-img { aspect-ratio: 4 / 4.2; overflow: hidden; background: rgb(var(--brand-50)); }
-        .ff-img img { width: 100%; height: 100%; object-fit: cover; transition: transform .5s; }
-        .featured-fallback:hover .ff-img img { transform: scale(1.06); }
         .ff-body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
         .ff-body h3 { font-size: 1.05rem; }
         .ff-body p { font-size: .82rem; }
@@ -482,7 +453,6 @@ export default function HomePage() {
           .bento-grid { grid-template-columns: 1fr; grid-auto-rows: 210px; }
           .bento-tile.big, .bento-tile.wide { grid-column: span 1; grid-row: span 1; }
           .bento-tile { padding: 18px; }
-          .bento-tile img { width: 46%; }
           .hero h1 { font-size: clamp(2.35rem, 10.5vw, 3.2rem); }
           .hero-actions .btn { flex: 1 1 160px; }
           .hero-trust { gap: 14px; margin-top: 28px; }

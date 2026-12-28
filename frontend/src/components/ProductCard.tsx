@@ -5,8 +5,7 @@ import { api, formatINR } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { addGuestCartItem } from '@/lib/guestCart.mjs';
 import { Icon } from './ui';
-
-const FALLBACK_IMG = 'https://images.unsplash.com/photo-1515488042361-ee00e0ddd4e4?auto=format&fit=crop&w=800&q=80';
+import { HomeImage } from './home/HomeImage';
 
 export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
   product: any; ageGroup?: string; badge?: string; onNotify?: (msg: string) => void;
@@ -18,7 +17,7 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
   const [error, setError] = useState('');
 
   const v = product.displayVariant || product.variants?.[0];
-  const img = product.images?.[0]?.url || FALLBACK_IMG;
+  const img = product.images?.[0]?.url || '';
   const href = `/product/${product.slug}${ageGroup ? `?ageGroup=${encodeURIComponent(ageGroup)}` : ''}`;
   const price = v ? (v.effectivePrice ?? v.discountedPrice ?? v.price) : null;
   const hasDiscount = v?.discountedPrice != null && v.discountedPrice < v.price;
@@ -60,8 +59,7 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
     <article className="pcard">
       <div className="pcard-media">
         <Link href={href} aria-label={`View ${product.name}`} className="pcard-img-link">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={img} alt={product.name} loading="lazy" />
+          <HomeImage src={img} alt={product.name} loading="lazy" />
         </Link>
         <div className="pcard-tags">
           {badge && <span className="badge badge-ink">{badge}</span>}
@@ -124,8 +122,6 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
         .pcard:hover { transform: translateY(-5px); box-shadow: 0 20px 44px rgb(76 29 149 / .13); border-color: rgb(var(--brand-200)); }
         .pcard-media { position: relative; aspect-ratio: 4 / 4.6; background: rgb(var(--brand-50)); overflow: hidden; }
         .pcard-img-link { display: block; width: 100%; height: 100%; }
-        .pcard-media img { width: 100%; height: 100%; object-fit: cover; transition: transform .6s cubic-bezier(.2,.8,.2,1); }
-        .pcard:hover .pcard-media img { transform: scale(1.06); }
         .pcard-tags { position: absolute; top: 12px; left: 12px; display: flex; gap: 6px; flex-wrap: wrap; z-index: 2; }
         .pcard-wish { position: absolute; top: 12px; right: 12px; z-index: 2; width: 38px; height: 38px; min-height: 38px; border-radius: 50%; border: 1px solid rgb(var(--line-rgb) / .8); background: rgb(255 255 255 / .94); color: var(--ink); display: grid; place-items: center; transition: all .2s; }
         .pcard-wish:hover { color: rgb(var(--blush-600)); border-color: rgb(var(--blush-200)); transform: scale(1.08); }

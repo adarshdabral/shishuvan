@@ -248,6 +248,7 @@ test('auth cookies are HttpOnly + SameSite, session persists/refreshes, and RBAC
 test('landing contract is additive and serves default homepage content', async () => {
   const landing = await req('/api/catalog/landing');
   assert.equal(landing.status, 200);
+  assert.equal(landing.headers.get('cache-control'), 'no-store');
   assert.equal(landing.data.success, true);
   assert.deepEqual(landing.data.home, DEFAULT_HOME_CONTENT);
   assert.equal(landing.data.carousel.length, 1);
@@ -303,15 +304,32 @@ test('homepage CMS read/update/validation/optimistic concurrency/reset', async (
 
   const edited = structuredClone(initial.data.content);
   edited.hero.titleAccent = 'Edited from CMS';
+  edited.hero.image = '';
+  edited.hero.insetImage = '';
+  edited.stages.items[0].img = '';
+  edited.categories.items[0].img = '';
+  edited.showcase.items[0].img = '';
+  edited.brandStory.chapters[0].img = '';
+  edited.closing.image = '';
   const save = await req('/api/admin/home-content', {
     method: 'PUT', cookie: adminCookie, json: { content: edited, revision: initial.data.revision },
   });
   assert.equal(save.status, 200);
   assert.equal(save.data.revision, 2);
   assert.equal(save.data.content.hero.titleAccent, 'Edited from CMS');
+  assert.equal(save.data.content.hero.image, '');
+  assert.equal(save.data.content.stages.items[0].img, '');
 
   const landing = await req('/api/catalog/landing');
   assert.equal(landing.data.home.hero.titleAccent, 'Edited from CMS');
+  assert.equal(landing.data.home.hero.image, '');
+  assert.equal(landing.data.home.categories.items[0].img, '');
+
+  await models.HomeContent.updateOne({ key: 'home' }, {
+    $set: { 'content.hero.titleAccent': 'Updated by another app process' },
+  });
+  const externallyUpdated = await req('/api/catalog/landing');
+  assert.equal(externallyUpdated.data.home.hero.titleAccent, 'Updated by another app process');
 
   const stale = await req('/api/admin/home-content', {
     method: 'PUT', cookie: adminCookie, json: { content: edited, revision: 1 },

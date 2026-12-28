@@ -11,8 +11,9 @@ import {
   type MotionValue,
 } from 'framer-motion';
 import { Icon } from '@/components/ui';
+import { HomeImage } from './HomeImage';
 import { formatINR } from '@/lib/api';
-import { DEFAULT_HOME_CONTENT, useSiteContent, type HeadingGroup, type ShowcaseItem, type StoryChapter } from '@/lib/siteContent';
+import { useSiteContent, type HeadingGroup, type ShowcaseItem, type StoryChapter } from '@/lib/siteContent';
 
 type Gate = (dest: string) => void;
 
@@ -139,16 +140,12 @@ function StoryShot({ chapter, progress, index, count, insetX, insetRotate }: {
   return (
     <motion.div className="st-story-shot" style={{ opacity }}>
       <motion.div className="st-story-shot-img" style={{ scale, y }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={chapter.img} alt={chapter.title} loading={index === 0 ? 'eager' : 'lazy'} />
+        <HomeImage src={chapter.img} alt={chapter.title} loading={index === 0 ? 'eager' : 'lazy'} />
       </motion.div>
-      {chapter.inset && (
-        <motion.div className="st-story-inset" style={{ x: insetX, rotate: insetRotate }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={chapter.inset} alt={chapter.insetLabel} loading="lazy" />
-          {chapter.insetLabel && <span>{chapter.insetLabel}</span>}
-        </motion.div>
-      )}
+      <motion.div className="st-story-inset" style={{ x: insetX, rotate: insetRotate }}>
+        <HomeImage src={chapter.inset} alt={chapter.insetLabel || chapter.title} loading="lazy" />
+        {chapter.insetLabel && <span>{chapter.insetLabel}</span>}
+      </motion.div>
     </motion.div>
   );
 }
@@ -181,8 +178,7 @@ function ShowcaseShot({ item, progress, index, count }: {
   return (
     <motion.div className="st-showcase-shot" style={{ opacity }}>
       <motion.div className="st-showcase-shot-img" style={{ scale, y }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={item.img} alt={item.name} loading={index === 0 ? 'eager' : 'lazy'} />
+        <HomeImage src={item.img} alt={item.name} loading={index === 0 ? 'eager' : 'lazy'} />
       </motion.div>
     </motion.div>
   );
@@ -252,13 +248,9 @@ export function HeroVisualLayers() {
 
   const layers = (motionWrap: boolean) => {
     const photo = (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img src={hero.image} alt={hero.imageAlt} fetchPriority="high" />
+      <HomeImage src={hero.image} alt={hero.imageAlt} loading="eager" fetchPriority="high" className="hero-main-image" />
     );
-    const inset = hero.insetImage ? (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img src={hero.insetImage} alt={hero.insetAlt} />
-    ) : null;
+    const inset = <HomeImage src={hero.insetImage} alt={hero.insetAlt} className="hero-inset-image" />;
     const sticker = (
       <div className="hero-sticker" aria-hidden="true">
         <Icon name="heart" size={18} fill />
@@ -311,7 +303,7 @@ export function HeroVisualLayers() {
 /* -------------------------------------------------------------------------- */
 export function BrandStory({ gate }: { gate: Gate }) {
   const { home } = useSiteContent();
-  const chapters = home.brandStory.chapters.length ? home.brandStory.chapters : DEFAULT_HOME_CONTENT.brandStory.chapters;
+  const chapters = home.brandStory.chapters;
   const ctaLink = home.brandStory.ctaLink || '/shop';
   const count = chapters.length;
   const reduced = useReducedMotion();
@@ -329,6 +321,8 @@ export function BrandStory({ gate }: { gate: Gate }) {
     gate(ctaLink);
   };
 
+  if (!count) return null;
+
   if (reduced) {
     return (
       <section className="st-story-static" id="campaign" aria-label="Our story">
@@ -338,8 +332,7 @@ export function BrandStory({ gate }: { gate: Gate }) {
           <div className="st-story-static-grid" style={{ '--static-cols': Math.min(count, 3) } as React.CSSProperties}>
             {chapters.map((c: StoryChapter) => (
               <article key={c.num} className="st-story-static-card">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={c.img} alt={c.title} loading="lazy" />
+                <HomeImage src={c.img} alt={c.title} loading="lazy" />
                 <div>
                   <p className="eyebrow" style={{ color: 'var(--accent)' }}>{c.eyebrow}</p>
                   <h3>{c.title}</h3>
@@ -405,7 +398,7 @@ export function BrandStory({ gate }: { gate: Gate }) {
 export function ProductShowcase({ gate }: { gate: Gate }) {
   const { home } = useSiteContent();
   const heading = home.showcase;
-  const showcaseItems: ShowcaseItem[] = heading.items.length ? heading.items : DEFAULT_HOME_CONTENT.showcase.items;
+  const showcaseItems: ShowcaseItem[] = heading.items;
   const count = showcaseItems.length;
   const reduced = useReducedMotion();
   const { ref, p, active, jumpTo, totalLabel } = usePinnedChapterSequence(count);
@@ -416,6 +409,8 @@ export function ProductShowcase({ gate }: { gate: Gate }) {
   const ringY = useTransform(p, [0, 1], ['8%', '-12%']);
   const bigNumY = useTransform(p, [0, 1], ['8%', '-8%']);
 
+  if (!count) return null;
+
   if (reduced) {
     return (
       <section className="st-showcase-static" aria-label="Featured pieces">
@@ -424,8 +419,7 @@ export function ProductShowcase({ gate }: { gate: Gate }) {
           <div className="st-showcase-static-grid" style={{ '--static-cols': Math.min(count, 3) } as React.CSSProperties}>
             {showcaseItems.map((it, i) => (
               <article key={i} className="card st-showcase-static-card">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={it.img} alt={it.name} loading="lazy" />
+                <HomeImage src={it.img} alt={it.name} loading="lazy" />
                 <div>
                   {it.age && <span className="badge badge-brand">{it.age}</span>}
                   <h3>{it.name}</h3>
@@ -535,8 +529,7 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
       <section className="st-close-static">
         <div className="wrap st-close-static-grid">
           <div className="st-close-static-img">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={c.image} alt={c.imageAlt} loading="lazy" />
+            <HomeImage src={c.image} alt={c.imageAlt} loading="lazy" />
             {c.note && <span className="editorial">{c.note}</span>}
           </div>
           <div>
@@ -556,8 +549,7 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
         <div className="wrap st-close-grid">
           <div className="st-close-media">
             <motion.div className="st-close-media-inner" style={{ y: imgY, scale: imgScale }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={c.image} alt={c.imageAlt} loading="lazy" />
+              <HomeImage src={c.image} alt={c.imageAlt} loading="lazy" />
             </motion.div>
             {c.note && <motion.div className="st-close-note" style={{ y: noteY }}><span className="editorial">{c.note}</span></motion.div>}
           </div>

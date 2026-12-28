@@ -238,8 +238,34 @@ export const DEFAULT_HOME_CONTENT: HomeContent = {
   },
 };
 
+function clearContent(value: any): any {
+  if (Array.isArray(value)) return [];
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clearContent(item)]));
+  }
+  if (typeof value === 'string') return '';
+  return value;
+}
+
+function clearHomeImages(content: HomeContent): HomeContent {
+  return {
+    ...content,
+    hero: { ...content.hero, image: '', insetImage: '' },
+    stages: { ...content.stages, items: content.stages.items.map(item => ({ ...item, img: '' })) },
+    categories: { ...content.categories, items: content.categories.items.map(item => ({ ...item, img: '' })) },
+    showcase: { ...content.showcase, items: content.showcase.items.map(item => ({ ...item, img: '' })) },
+    brandStory: {
+      ...content.brandStory,
+      chapters: content.brandStory.chapters.map(chapter => ({ ...chapter, img: '', inset: '' })),
+    },
+    closing: { ...content.closing, image: '' },
+  };
+}
+
+export const EMPTY_IMAGE_HOME_CONTENT = clearHomeImages(clearContent(DEFAULT_HOME_CONTENT) as HomeContent);
+
 function mergeContent(remote: any): HomeContent {
-  if (!remote || typeof remote !== 'object') return DEFAULT_HOME_CONTENT;
+  if (!remote || typeof remote !== 'object') return EMPTY_IMAGE_HOME_CONTENT;
   const merge = (def: any, val: any): any => {
     if (Array.isArray(def) || typeof def !== 'object' || def === null) return val !== undefined ? val : def;
     const out: any = {};
@@ -248,7 +274,7 @@ function mergeContent(remote: any): HomeContent {
     }
     return out;
   };
-  const content = merge(DEFAULT_HOME_CONTENT, remote) as HomeContent;
+  const content = merge(EMPTY_IMAGE_HOME_CONTENT, remote) as HomeContent;
   // Contact details are fixed store metadata: never let stale CMS values override them.
   content.siteLinks.email = BUSINESS_EMAIL;
   content.siteLinks.whatsappUrl = whatsappChatUrl(content.siteLinks.whatsappUrl);
@@ -262,13 +288,15 @@ type SiteContentValue = {
   testimonials: any[];
   faqs: any[];
   loading: boolean;
+  error: string;
   refresh: () => Promise<void>;
 };
 
 const SiteContentContext = createContext<SiteContentValue>({
-  home: DEFAULT_HOME_CONTENT,
+  home: EMPTY_IMAGE_HOME_CONTENT,
   carousel: [], featured: [], testimonials: [], faqs: [],
   loading: true,
+  error: '',
   refresh: async () => {},
 });
 
@@ -278,14 +306,28 @@ export function useSiteContent() {
 
 export function SiteContentProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<Omit<SiteContentValue, 'refresh'>>({
-    home: DEFAULT_HOME_CONTENT,
+    home: EMPTY_IMAGE_HOME_CONTENT,
     carousel: [], featured: [], testimonials: [], faqs: [],
     loading: true,
+    error: '',
   });
 
   const refresh = async () => {
+    setState(current => ({
+      ...current,
+      home: EMPTY_IMAGE_HOME_CONTENT,
+      carousel: [],
+      featured: [],
+      testimonials: [],
+      faqs: [],
+      loading: true,
+      error: '',
+    }));
     try {
       const data = await api('/catalog/landing');
+      if (!data?.home || typeof data.home !== 'object') {
+        throw new Error('Homepage content was missing from the catalog response.');
+      }
       setState({
         home: mergeContent(data?.home),
         carousel: data?.carousel || [],
@@ -293,13 +335,19 @@ export function SiteContentProvider({ children }: { children: React.ReactNode })
         testimonials: data?.testimonials || [],
         faqs: data?.faqs || [],
         loading: false,
+        error: '',
       });
-    } catch {
-      setState(s => ({ ...s, loading: false }));
+    } catch (error) {
+      console.error('Failed to load homepage content:', error);
+      setState(current => ({
+        ...current,
+        loading: false,
+        error: 'Could not load the latest homepage content. Please try again.',
+      }));
     }
   };
 
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => { void refresh(); }, []);
 
   return (
     <SiteContentContext.Provider value={{ ...state, refresh }}>

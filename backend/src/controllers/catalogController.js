@@ -190,6 +190,7 @@ export async function getProductBySlug(req, res) {
 }
 
 export async function getLandingContent(_req, res) {
+  res.setHeader('Cache-Control', 'no-store');
   const [carousel, testimonials, faqs, featured] = await Promise.all([
     CarouselItem.find({ isActive: true }).sort({ sortOrder: 1, createdAt: -1 }),
     Testimonial.find({ isActive: true }).sort({ sortOrder: 1, createdAt: -1 }),

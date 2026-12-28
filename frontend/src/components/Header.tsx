@@ -18,7 +18,7 @@ const COLLECTION_LINKS = [
 
 export function Header() {
   const { user, loading, logout } = useAuth();
-  const { home } = useSiteContent();
+  const { home, loading: contentLoading } = useSiteContent();
   const links = home.siteLinks;
   const logoUrl = links.logoUrl;
   const router = useRouter();
@@ -83,15 +83,19 @@ export function Header() {
 
   return (
     <>
-      <div className="announcement-bar">
-        <div className="wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          {links.announcement.text && <span>✦ &nbsp;{links.announcement.text}</span>}
-          {links.announcement.secondary && <span className="ann-hide-sm">{links.announcement.secondary}</span>}
-          <a className="ann-chat" href={whatsappChatUrl(links.whatsappUrl)} target="_blank" rel="noreferrer">
-            <Icon name="phone" size={13} /> {links.announcement.chatLabel || 'Chat with us'}
-          </a>
+      {!contentLoading && (
+        <div className="announcement-bar">
+          <div className="wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            {links.announcement.text && <span>✦ &nbsp;{links.announcement.text}</span>}
+            {links.announcement.secondary && <span className="ann-hide-sm">{links.announcement.secondary}</span>}
+            {links.announcement.chatLabel && (
+              <a className="ann-chat" href={whatsappChatUrl(links.whatsappUrl)} target="_blank" rel="noreferrer">
+                <Icon name="phone" size={13} /> {links.announcement.chatLabel}
+              </a>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <header className="site-header" ref={navRef}>
         <div className="hbar wrap">
@@ -295,9 +299,11 @@ export function Header() {
               )}
             </div>
             <div className="mmenu-contact">
-              <a className="ann-chat" href={whatsappChatUrl(links.whatsappUrl)} target="_blank" rel="noreferrer">
-                <Icon name="phone" size={14} /> {links.announcement.chatLabel || 'Chat with us'}
-              </a>
+              {!contentLoading && links.announcement.chatLabel && (
+                <a className="ann-chat" href={whatsappChatUrl(links.whatsappUrl)} target="_blank" rel="noreferrer">
+                  <Icon name="phone" size={14} /> {links.announcement.chatLabel}
+                </a>
+              )}
               <a href={`mailto:${BUSINESS_EMAIL}`}><Icon name="mail" size={14} /> {BUSINESS_EMAIL}</a>
             </div>
           </div>

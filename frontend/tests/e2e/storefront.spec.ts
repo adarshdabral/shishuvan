@@ -79,6 +79,74 @@ test.describe('storefront routes and quality', () => {
     expect(realErrors, realErrors.join('\n')).toEqual([]);
   });
 
+  test('homepage waits for current CMS content and image bytes before showing content', async ({ page }) => {
+    let releaseLanding!: () => void;
+    let releaseImage!: () => void;
+    const landingGate = new Promise<void>(resolve => { releaseLanding = resolve; });
+    const imageGate = new Promise<void>(resolve => { releaseImage = resolve; });
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
+
+    await page.route('**/api/catalog/landing', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.home.hero.image = '/cms-latest.png';
+      data.home.hero.imageAlt = 'Latest CMS hero photo';
+      await landingGate;
+      await route.fulfill({ response, json: data });
+    });
+    await page.route('**/cms-latest.png', async route => {
+      await imageGate;
+      await route.fulfill({ status: 200, contentType: 'image/png', body: png });
+    });
+
+    const landingRequest = page.waitForRequest(request => request.url().includes('/api/catalog/landing'));
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await landingRequest;
+    await expect(page.locator('.home-loading')).toBeVisible();
+    await expect(page.locator('.home')).toHaveCount(0);
+
+    releaseLanding();
+    const heroFrame = page.locator('.hero-photo .cms-image-frame');
+    const heroImage = heroFrame.locator('img');
+    await expect(heroImage).toHaveAttribute('src', '/cms-latest.png');
+    await expect(heroFrame.locator('.cms-image-fallback')).toHaveText('Latest CMS hero photo');
+    await expect(heroImage).toHaveAttribute('data-loaded', 'false');
+
+    releaseImage();
+    await expect(heroImage).toHaveAttribute('data-loaded', 'true');
+    await expect(heroFrame.locator('.cms-image-fallback')).toHaveCount(0);
+  });
+
+  test('removed homepage image keeps its frame and shows CMS alt text', async ({ page }) => {
+    await page.route('**/api/catalog/landing', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.home.hero.image = '';
+      data.home.hero.imageAlt = 'Hero image removed in CMS';
+      await route.fulfill({ response, json: data });
+    });
+    await page.goto('/');
+    const heroFrame = page.locator('.hero-photo .cms-image-frame');
+    await expect(heroFrame).toBeVisible();
+    await expect(heroFrame.locator('.cms-image-fallback')).toHaveText('Hero image removed in CMS');
+    await expect(heroFrame.locator('img')).toHaveCount(0);
+  });
+
+  test('failed homepage image shows alt text without a broken image element', async ({ page }) => {
+    await page.route('**/api/catalog/landing', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.home.hero.image = '/broken-cms-image.png';
+      data.home.hero.imageAlt = 'Unavailable CMS hero photo';
+      await route.fulfill({ response, json: data });
+    });
+    await page.route('**/broken-cms-image.png', route => route.fulfill({ status: 404 }));
+    await page.goto('/');
+    const heroFrame = page.locator('.hero-photo .cms-image-frame');
+    await expect(heroFrame.locator('.cms-image-fallback')).toHaveText('Unavailable CMS hero photo');
+    await expect(heroFrame.locator('img')).toHaveCount(0);
+  });
+
   test('core routes respond and render', async ({ page }) => {
     const routes = ['/', '/shop', '/cart', '/checkout', '/login', '/register', '/account'];
     for (const route of routes) {
