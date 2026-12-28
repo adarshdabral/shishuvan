@@ -18,6 +18,17 @@ type Gate = (dest: string) => void;
 
 const spring = { stiffness: 220, damping: 34, mass: 0.25 };
 
+function safeInsetHref(link: string | undefined) {
+  if (!link) return '/shop';
+  if (link.startsWith('/') && !link.startsWith('//') && !link.includes('..')) return link;
+  if (/^#[a-zA-Z0-9_-]+$/.test(link)) return link;
+  try {
+    const url = new URL(link);
+    if (url.protocol === 'https:') return url.toString();
+  } catch {}
+  return '/shop';
+}
+
 /** Tracks compact viewports so parallax travel stays proportional on small screens. */
 function useCompactViewport() {
   const [compact, setCompact] = useState(false);
@@ -237,6 +248,7 @@ export function HeroVisualLayers() {
   const stickerRotate = useTransform(p, [0, 1], [0, 14]);
   const washOpacity = useTransform(p, [0, 1], [0, 0.5]);
   const stickerLines = hero.stickerText.split('\n');
+  const insetHref = safeInsetHref(hero.insetLink);
 
   const layers = (motionWrap: boolean) => {
     const photo = (
@@ -258,14 +270,14 @@ export function HeroVisualLayers() {
         <div className="hero-visual" ref={ref}>
           <div className="hero-blob" aria-hidden="true" />
           <div className="hero-photo">{photo}</div>
-          <div className="hero-float-card">
+          <a className="hero-float-card" href={insetHref} aria-label={hero.insetTitle ? `${hero.insetTitle}: ${hero.insetMeta}` : 'Explore featured product'}>
             {inset}
             <div>
               {hero.insetBadge && <span className="badge badge-blush">{hero.insetBadge}</span>}
               <strong>{hero.insetTitle}</strong>
               <small>{hero.insetMeta}</small>
             </div>
-          </div>
+          </a>
           {sticker}
         </div>
       );
@@ -275,14 +287,14 @@ export function HeroVisualLayers() {
         <motion.div className="hero-layer-wash" style={{ opacity: washOpacity }} aria-hidden="true" />
         <motion.div className="hero-blob" aria-hidden="true" style={{ y: blobY, scale: blobScale, rotate: blobRotate }} />
         <motion.div className="hero-photo" style={{ y: photoY, scale: photoScale }}>{photo}</motion.div>
-        <motion.div className="hero-float-card" style={{ y: cardY, rotate: cardRotate }}>
+        <motion.a className="hero-float-card" href={insetHref} aria-label={hero.insetTitle ? `${hero.insetTitle}: ${hero.insetMeta}` : 'Explore featured product'} style={{ y: cardY, rotate: cardRotate }}>
           {inset}
           <div>
             {hero.insetBadge && <span className="badge badge-blush">{hero.insetBadge}</span>}
             <strong>{hero.insetTitle}</strong>
             <small>{hero.insetMeta}</small>
           </div>
-        </motion.div>
+        </motion.a>
         <motion.div className="hero-sticker" aria-hidden="true" style={{ y: stickerY, rotate: stickerRotate }}>
           <Icon name="heart" size={18} fill />
           <span>{stickerLines.map((line, i) => <span key={i} style={{ display: 'block' }}>{line}</span>)}</span>
@@ -492,7 +504,7 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
   const { scrollYProgress } = useScroll({ target: ref, offset: ['start end', 'end start'] });
   const p = useSpring(scrollYProgress, spring);
 
-  const panelBg = useTransform(p, [0, 0.45, 1], ['#F1EAFF', '#6D28D9', '#2E1065']);
+  const panelBg = useTransform(p, [0, 0.45, 1], ['#F8F5FF', '#EDE6FF', '#F1EAFF']);
   const panelScale = useTransform(p, [0, 0.5, 1], [0.9, 1, 1]);
   const panelRadius = useTransform(p, [0, 0.5, 1], [64, 28, 20]);
   const imgY = useTransform(p, [0, 1], ['-6%', '6%']);
@@ -511,7 +523,7 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
         </button>
       )}
       {c.secondaryCta.label && (
-        <a className="btn btn-outline btn-lg" style={{ color: '#fff', borderColor: 'rgb(255 255 255 / .5)' }} href={c.secondaryCta.link || '#growing'}>
+        <a className="btn btn-outline btn-lg" style={{ color: 'rgb(var(--brand-700))', borderColor: 'rgb(var(--brand-400))', backgroundColor: 'rgb(255 255 255 / .78)' }} href={c.secondaryCta.link || '#growing'}>
           {c.secondaryCta.label} <Icon name="chevron" size={17} />
         </a>
       )}
@@ -528,8 +540,8 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
             {c.note && <span className="editorial">{c.note}</span>}
           </div>
           <div>
-            {c.eyebrow && <p className="eyebrow" style={{ color: 'var(--accent)' }}>{c.eyebrow}</p>}
-            <h2>{c.headingBefore}{' '}<span className="editorial" style={{ color: 'var(--accent)' }}>{c.headingAccent}</span>{c.headingAfter && <> {c.headingAfter}</>}</h2>
+            {c.eyebrow && <p className="eyebrow" style={{ color: 'rgb(var(--brand-700))' }}>{c.eyebrow}</p>}
+            <h2>{c.headingBefore}{' '}<span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>{c.headingAccent}</span>{c.headingAfter && <> {c.headingAfter}</>}</h2>
             <p>{c.copy}</p>
             {actions(true)}
           </div>
@@ -550,8 +562,8 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
             {c.note && <motion.div className="st-close-note" style={{ y: noteY }}><span className="editorial">{c.note}</span></motion.div>}
           </div>
           <motion.div className="st-close-copy" style={{ y: copyY }}>
-            {c.eyebrow && <p className="eyebrow" style={{ color: 'var(--accent)' }}>{c.eyebrow}</p>}
-            <h2>{c.headingBefore}{' '}<span className="editorial" style={{ color: 'var(--accent)' }}>{c.headingAccent}</span>{c.headingAfter && <> {c.headingAfter}</>}</h2>
+            {c.eyebrow && <p className="eyebrow" style={{ color: 'rgb(var(--brand-700))' }}>{c.eyebrow}</p>}
+            <h2>{c.headingBefore}{' '}<span className="editorial" style={{ color: 'rgb(var(--brand-700))' }}>{c.headingAccent}</span>{c.headingAfter && <> {c.headingAfter}</>}</h2>
             <p>{c.copy}</p>
             <motion.div style={{ opacity: ctaOpacity, pointerEvents: ctaPointer }}>
               {actions()}

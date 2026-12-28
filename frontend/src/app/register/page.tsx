@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { useAuth, resolvePostAuthDestination } from '@/lib/auth';
 import { mergeGuestCartIntoAccount } from '@/lib/guestCart.mjs';
 import { AuthFrame } from '@/components/AuthFrame';
-import { Icon, LoadingState } from '@/components/ui';
+import { Icon, LoadingState, PasswordField } from '@/components/ui';
 
 function RegisterForm() {
   const router = useRouter();
@@ -63,10 +63,9 @@ function RegisterForm() {
           <label className="label" htmlFor="reg-phone">Mobile number (optional)</label>
           <input id="reg-phone" className="input" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} autoComplete="tel" />
         </div>
-        <div>
-          <label className="label" htmlFor="reg-pw">Password</label>
-          <input id="reg-pw" className="input" type="password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} required minLength={8} placeholder="At least 8 characters" autoComplete="new-password" />
-        </div>
+        <PasswordField id="reg-pw" label="Password" value={form.password}
+          onChange={password => setForm({ ...form, password })} minLength={8}
+          placeholder="At least 8 characters" autoComplete="new-password" />
         <button type="submit" className="btn btn-primary btn-block" style={{ marginTop: 6 }} disabled={loading}>
           {loading ? <><span className="spinner" /> Creating account…</> : <>Create account <Icon name="arrow" size={18} className="arr" /></>}
         </button>

@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { useAuth, resolvePostAuthDestination } from '@/lib/auth';
 import { mergeGuestCartIntoAccount } from '@/lib/guestCart.mjs';
 import { AuthFrame } from '@/components/AuthFrame';
-import { Icon, LoadingState } from '@/components/ui';
+import { Icon, LoadingState, PasswordField } from '@/components/ui';
 
 function LoginForm() {
   const router = useRouter();
@@ -63,10 +63,8 @@ function LoginForm() {
           <label className="label" htmlFor="login-id">Email or username</label>
           <input id="login-id" className="input" value={identifier} onChange={e => setIdentifier(e.target.value)} required placeholder="you@example.com" autoComplete="username" />
         </div>
-        <div>
-          <label className="label" htmlFor="login-pw">Password</label>
-          <input id="login-pw" className="input" type="password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Your password" autoComplete="current-password" />
-        </div>
+        <PasswordField id="login-pw" label="Password" value={password} onChange={setPassword}
+          placeholder="Your password" autoComplete="current-password" />
         <button type="submit" className="btn btn-primary btn-block" style={{ marginTop: 6 }} disabled={loading}>
           {loading ? <><span className="spinner" /> Signing in…</> : <>Sign in <Icon name="arrow" size={18} className="arr" /></>}
         </button>

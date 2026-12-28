@@ -46,12 +46,26 @@ function trackConsoleErrors(page: Page) {
 async function login(page: Page, creds: { identifier: string; password: string }, next = '/shop') {
   await page.goto(`/login?next=${encodeURIComponent(next)}`);
   await page.getByLabel('Email or username').fill(creds.identifier);
-  await page.getByLabel('Password').fill(creds.password);
+  await page.getByLabel('Password', { exact: true }).fill(creds.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.waitForURL(url => !url.pathname.includes('/login'), { timeout: 15000 });
 }
 
 test.describe('storefront routes and quality', () => {
+  test('closing CTA uses a soft brand surface and readable button labels', async ({ page }) => {
+    await page.goto('/');
+    const panel = page.locator('.st-close-panel');
+    await expect(panel).toBeAttached();
+    await expect.poll(() => panel.evaluate(element => getComputedStyle(element).backgroundColor))
+      .toBe('rgb(248, 245, 255)');
+    const primary = panel.locator('.st-close-actions .btn-blush');
+    const secondary = panel.locator('.st-close-actions .btn-outline');
+    await expect.poll(() => primary.evaluate(element => getComputedStyle(element).color))
+      .toBe('rgb(41, 35, 59)');
+    await expect.poll(() => secondary.evaluate(element => getComputedStyle(element).color))
+      .toBe('rgb(91, 33, 182)');
+  });
+
   test('home renders key sections with no console errors, broken images, or overflow', async ({ page }) => {
     const errors = trackConsoleErrors(page);
     await page.goto('/');
@@ -148,12 +162,128 @@ test.describe('storefront routes and quality', () => {
 
   test('desktop and mobile navigation expose the same active destination', async ({ page }) => {
     await page.goto('/shop');
-    const desktopShopLink = page.locator('.main-nav a[href="/shop"]');
+    const mainNav = page.locator('.main-nav');
+    const desktopLinks = await mainNav.locator('a, button')
+      .evaluateAll(elements => elements.map(element => element.textContent?.trim()));
+    expect(desktopLinks).toEqual(['Our Story', 'All Products', 'Shop by Category', 'Shop by Age', 'Collections']);
+    const navStyles = await mainNav.evaluate(nav => {
+      const style = getComputedStyle(nav);
+      const items = Array.from(nav.querySelectorAll('a, button')).map(element => {
+        const itemStyle = getComputedStyle(element);
+        return {
+          borderColor: itemStyle.borderTopColor,
+          borderRadius: itemStyle.borderRadius,
+          minHeight: itemStyle.minHeight,
+          padding: itemStyle.padding,
+        };
+      });
+      return { gap: parseFloat(style.columnGap), items };
+    });
+    expect(navStyles.gap).toBeGreaterThanOrEqual(8);
+    expect(navStyles.items.every(item => item.borderColor !== 'rgba(0, 0, 0, 0)')).toBe(true);
+    expect(new Set(navStyles.items.map(({ borderColor: _borderColor, ...geometry }) => JSON.stringify(geometry))).size).toBe(1);
+    const desktopShopLink = mainNav.locator('a[href="/shop"]');
     await expect(desktopShopLink).toHaveAttribute('aria-current', 'page');
+    const categoryTrigger = mainNav.getByRole('button', { name: /Shop by Category/ });
+    await categoryTrigger.click();
+    await expect(categoryTrigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('.mega')).toBeVisible();
+    await categoryTrigger.click();
+    await expect(categoryTrigger).toHaveAttribute('aria-expanded', 'false');
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(mainNav).toBeVisible();
+    const navAndActions = await Promise.all([
+      mainNav.boundingBox(),
+      page.locator('.hactions').boundingBox(),
+    ]);
+    expect(navAndActions[0]!.x + navAndActions[0]!.width).toBeLessThan(navAndActions[1]!.x);
+    await expectNoHorizontalOverflow(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Open menu' }).click();
     await expect(page.locator('.mmenu a[href="/shop"]').first()).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('.mmenu a[href="/#growing"]')).toBeVisible();
+  });
+
+  test('login password visibility can be toggled', async ({ page }) => {
+    await page.goto('/login');
+    const password = page.locator('#login-pw');
+    await expect(password).toHaveAttribute('type', 'password');
+    await page.getByRole('button', { name: 'Show password' }).click();
+    await expect(password).toHaveAttribute('type', 'text');
+    await page.getByRole('button', { name: 'Hide password' }).click();
+    await expect(password).toHaveAttribute('type', 'password');
+  });
+
+  test('registration password visibility can be toggled', async ({ page }) => {
+    await page.goto('/register');
+    const password = page.locator('#reg-pw');
+    await expect(password).toHaveAttribute('type', 'password');
+    await page.getByRole('button', { name: 'Show password' }).click();
+    await expect(password).toHaveAttribute('type', 'text');
+  });
+
+  test('footer social links use matching brand icons', async ({ page }) => {
+    await page.goto('/');
+    const whatsapp = page.locator('.footer-social a[aria-label="Chat with us on WhatsApp"]');
+    await expect(whatsapp.locator('svg')).toHaveAttribute('data-icon', 'whatsapp');
+    await expect(whatsapp.locator('svg')).toHaveAttribute('fill', 'currentColor');
+    await expect(whatsapp.locator('svg')).toHaveAttribute('stroke', 'none');
+    const whatsappHref = await whatsapp.getAttribute('href');
+    expect(whatsappHref).toBeTruthy();
+    const whatsappUrl = new URL(whatsappHref!);
+    const whatsappNumber = whatsappUrl.hostname === 'wa.me'
+      ? whatsappUrl.pathname.split('/')[1]
+      : whatsappUrl.searchParams.get('phone');
+    expect(whatsappNumber?.replace(/\D/g, '')).toBe('919187702983');
+    await expect(page.locator('.footer-social a[aria-label="Email us at shishuvanstore@gmail.com"]'))
+      .toHaveAttribute('href', 'mailto:shishuvanstore@gmail.com');
+    await expect(page.locator('.footer-social a[aria-label="Email us at shishuvanstore@gmail.com"] svg'))
+      .toHaveAttribute('data-icon', 'mail');
+    await expect(page.locator('.footer-social a[aria-label="My account"] svg'))
+      .toHaveAttribute('data-icon', 'user');
+    const footerIconStyles = await page.locator('.footer-social a').evaluateAll(elements => elements.map(element => {
+      const linkStyle = getComputedStyle(element);
+      const icon = element.querySelector('svg')!;
+      return {
+        linkSize: [linkStyle.width, linkStyle.height],
+        display: linkStyle.display,
+        placeItems: linkStyle.placeItems,
+        iconSize: [icon.getAttribute('width'), icon.getAttribute('height')],
+        strokeWidth: icon.getAttribute('stroke-width'),
+      };
+    }));
+    expect(new Set(footerIconStyles.map(style => JSON.stringify(style))).size, JSON.stringify(footerIconStyles)).toBe(1);
+    const instagram = page.locator('.footer-social a[aria-label="Instagram"] svg');
+    if (await instagram.count()) await expect(instagram).toHaveAttribute('data-icon', 'instagram');
+    const facebook = page.locator('.footer-social a[aria-label="Facebook"] svg');
+    if (await facebook.count()) {
+      await expect(facebook).toHaveAttribute('data-icon', 'facebook');
+      await expect(facebook).toHaveAttribute('fill', 'currentColor');
+      await expect(facebook).toHaveAttribute('stroke', 'none');
+    }
+  });
+
+  test('admin account menu actions share one aligned style', async ({ page }) => {
+    await login(page, ADMIN, '/shop');
+    await page.goto('/shop');
+    await page.locator('.account-btn').click();
+    const actions = page.locator('.account-menu-action');
+    await expect(actions).toHaveCount(3);
+    await expect(page.locator('.account-menu-action').filter({ hasText: 'Dashboard' })).toBeVisible();
+    await expect(page.locator('.account-menu-action').filter({ hasText: 'My bag' })).toBeVisible();
+    await expect(page.locator('.account-menu-action').filter({ hasText: 'Log out' })).toBeVisible();
+    const styles = await actions.evaluateAll(elements => elements.map(element => {
+      const style = getComputedStyle(element);
+      return [style.display, style.alignItems, style.minHeight, style.padding, style.gap];
+    }));
+    expect(new Set(styles.map(style => JSON.stringify(style))).size, JSON.stringify(styles)).toBe(1);
+  });
+
+  test('customer account menu shows account and orders as a shared action', async ({ page }) => {
+    await login(page, CUSTOMER, '/shop');
+    await page.locator('.account-btn').click();
+    await expect(page.locator('.account-menu-action')).toHaveCount(3);
+    await expect(page.locator('.account-menu-action').filter({ hasText: 'My account & orders' })).toBeVisible();
   });
 
   test('scrollytelling story changes active chapter on scroll and has static reduced-motion equivalent', async ({ browser }) => {
@@ -518,28 +648,35 @@ test.describe('authentication routing', () => {
 });
 
 test.describe('CMS edit reflects on homepage', () => {
+  test('hero inset card follows the configured inset link', async ({ page }) => {
+    await page.goto('/');
+    const insetCard = page.locator('.hero-float-card');
+    await expect(insetCard).toBeVisible();
+    await expect(insetCard).toHaveAttribute('href', '/shop');
+  });
+
   test('admin logo changes are saved in CMS and applied to the header and footer', async ({ page }) => {
-    await login(page, ADMIN, '/admin/home');
-    await page.goto('/admin/home');
-    await page.getByRole('tab', { name: 'Links & bar' }).click();
-    const logoField = page.getByLabel('Site logo image');
+    await login(page, ADMIN, '/admin/cms');
+    await page.goto('/admin/cms');
+    await page.getByRole('tab', { name: 'Logo Management' }).click();
+    const logoField = page.getByLabel('Logo image');
     const originalLogo = await logoField.inputValue();
     const testLogo = '/images/ref/col-newborn.webp';
     await logoField.fill(testLogo);
     const saveResponsePromise = page.waitForResponse(response => response.url().endsWith('/api/admin/home-content') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Save homepage' }).click();
+    await page.getByRole('button', { name: 'Save logo' }).click();
     const saveResponse = await saveResponsePromise;
     expect(saveResponse.status(), JSON.stringify(await saveResponse.json())).toBe(200);
-    await expect(page.getByText('Homepage content saved. Your changes are live.')).toBeVisible();
+    await expect(page.getByText('Logo uploaded and saved.')).toBeVisible();
     await expect(page.locator('.admin-logo img')).toHaveAttribute('src', testLogo);
     await page.goto('/');
     await expect(page.locator('header .logo img')).toHaveAttribute('src', testLogo);
     await expect(page.locator('footer .logo img')).toHaveAttribute('src', testLogo);
 
-    await page.goto('/admin/home');
-    await page.getByRole('tab', { name: 'Links & bar' }).click();
-    await page.getByLabel('Site logo image').fill(originalLogo);
-    await page.getByRole('button', { name: 'Save homepage' }).click();
+    await page.goto('/admin/cms');
+    await page.getByRole('tab', { name: 'Logo Management' }).click();
+    await page.getByLabel('Logo image').fill(originalLogo);
+    await page.getByRole('button', { name: 'Save logo' }).click();
     if (!originalLogo) {
       await page.goto('/');
       await expect(page.locator('header .logo img')).toHaveCount(0);
@@ -577,8 +714,10 @@ test.describe('CMS edit reflects on homepage', () => {
 
   test('admin can edit hero content and homepage reflects it', async ({ page }) => {
     test.slow();
-    await login(page, ADMIN, '/admin/home');
-    await expect(page.getByRole('heading', { name: 'Homepage Editor' })).toBeVisible();
+    await login(page, ADMIN, '/admin/cms');
+    await page.goto('/admin/cms');
+    await page.getByRole('tab', { name: 'Homepage Sections' }).click();
+    await expect(page.getByRole('heading', { name: 'Hero' })).toBeVisible();
     const heroTab = page.getByRole('tab', { name: 'Hero' });
     await heroTab.click();
 
@@ -595,7 +734,8 @@ test.describe('CMS edit reflects on homepage', () => {
     await expect(page.getByRole('heading', { level: 1 })).toContainText(updated);
 
     // restore
-    await page.goto('/admin/home');
+    await page.goto('/admin/cms');
+    await page.getByRole('tab', { name: 'Homepage Sections' }).click();
     await page.getByRole('tab', { name: 'Hero' }).click();
     await page.getByLabel('Headline (italic accent)').fill(original || 'Big love.');
     await page.getByRole('button', { name: 'Save homepage' }).click();
