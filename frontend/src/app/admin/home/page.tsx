@@ -33,8 +33,12 @@ function isHttps(v: string) {
   try { const u = new URL(v); return u.protocol === 'https:' && !!u.hostname && !u.username && !u.password; }
   catch { return false; }
 }
-function isValidImage(v: string) {
-  return v === '' || isRelativePath(v) || isHttps(v);
+function isSvgImage(v: string) {
+  try { return /\.svg$/i.test(new URL(v, 'https://local.invalid').pathname); }
+  catch { return false; }
+}
+function isValidImage(v: string, disallowSvg = false) {
+  return (v === '' || isRelativePath(v) || isHttps(v)) && (!disallowSvg || !isSvgImage(v));
 }
 function isValidLink(v: string) {
   return v === '' || isRelativePath(v) || /^#[a-zA-Z0-9_-]+$/.test(v) || isHttps(v);
@@ -72,13 +76,21 @@ function LinkField({ label, value, onChange, hint }: {
   );
 }
 
-function ImageField({ label, value, onChange, hint, onError }: {
-  label: string; value: string; onChange: (v: string) => void; hint?: string; onError: (msg: string) => void;
+function ImageField({ label, value, onChange, hint, onError, disallowSvg = false }: {
+  label: string; value: string; onChange: (v: string) => void; hint?: string; onError: (msg: string) => void; disallowSvg?: boolean;
 }) {
   const [uploading, setUploading] = useState(false);
-  const invalid = !isValidImage(value || '');
+  const invalid = !isValidImage(value || '', disallowSvg);
   const upload = async (file: File | null) => {
     if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'].includes(file.type)) {
+      onError('Choose a JPG, PNG, WebP, GIF or AVIF image. SVG files are not accepted.');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      onError('Image must be 8 MB or smaller.');
+      return;
+    }
     setUploading(true); onError('');
     try {
       const res = await uploadFile('/admin/uploads/image', file);
@@ -95,14 +107,17 @@ function ImageField({ label, value, onChange, hint, onError }: {
           value={value || ''} onChange={e => onChange(e.target.value)} placeholder="/images/... or https://..." />
         <label className="admin-upload">
           {uploading ? 'Uploading…' : 'Upload image'}
-          <input type="file" accept="image/*" disabled={uploading} onChange={e => upload(e.target.files?.[0] || null)} />
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" disabled={uploading} onChange={e => { upload(e.target.files?.[0] || null); e.currentTarget.value = ''; }} />
         </label>
       </div>
-      {invalid ? <small style={{ color: '#dc2626' }}>Use a site-relative path or an https:// image URL.</small>
+      {invalid ? <small style={{ color: '#dc2626' }}>{disallowSvg ? 'Use a site-relative path or https:// raster image URL. SVG logos are not accepted.' : 'Use a site-relative path or an https:// image URL.'}</small>
         : hint && <small className="subtle" style={{ display: 'block', marginTop: 4 }}>{hint}</small>}
-      {value && isValidImage(value) && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={value} alt="Preview" className="preview-thumb" />
+      {value && isValidImage(value, disallowSvg) && (
+        <div className="image-field-preview">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={value} alt={`${label} preview`} className="preview-thumb" />
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => onChange('')}>Remove image</button>
+        </div>
       )}
     </div>
   );
@@ -207,8 +222,8 @@ export default function AdminHomeEditor() {
             } else if (!isValidLink(v)) links.push(`${k}: "${v}" is not a safe link`);
           }
           // Only URL-valued image fields; alt text (imageAlt/insetAlt) is plain copy.
-          if ((k === 'image' || k === 'insetImage' || k === 'img' || k === 'inset' || k === 'avatarUrl') && v) {
-            if (!isValidImage(v)) links.push(`${k}: must be a site path or https:// URL`);
+          if ((k === 'image' || k === 'insetImage' || k === 'img' || k === 'inset' || k === 'avatarUrl' || k === 'logoUrl') && v) {
+            if (!isValidImage(v, k === 'logoUrl')) links.push(`${k}: must be a site path or https:// image URL${k === 'logoUrl' ? ' (SVG logos are not accepted)' : ''}`);
           }
         } else collect(v);
       }
@@ -451,7 +466,8 @@ export default function AdminHomeEditor() {
       );
       case 'siteLinks': return (
         <div className="form-grid cols-2">
-          <LinkField label="WhatsApp URL" value={s.siteLinks.whatsappUrl} onChange={whatsappUrl => patchSection('siteLinks', { whatsappUrl })} hint="https://wa.me/<number>" />
+          <ImageField label="Site logo image" value={s.siteLinks.logoUrl} onChange={logoUrl => patchSection('siteLinks', { logoUrl })} onError={setErr} disallowSvg />
+          <LinkField label="WhatsApp URL" value={s.siteLinks.whatsappUrl} onChange={whatsappUrl => patchSection('siteLinks', { whatsappUrl })} hint="Store chat link: https://wa.me/919187702983" />
           <TextField label="Support email" value={s.siteLinks.email} onChange={email => patchSection('siteLinks', { email })} />
           <LinkField label="Instagram URL (optional)" value={s.siteLinks.instagramUrl} onChange={instagramUrl => patchSection('siteLinks', { instagramUrl })} />
           <LinkField label="Facebook URL (optional)" value={s.siteLinks.facebookUrl} onChange={facebookUrl => patchSection('siteLinks', { facebookUrl })} />

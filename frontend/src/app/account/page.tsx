@@ -73,20 +73,29 @@ function AccountInner() {
         {msg && <div className="notice notice--success" style={{ marginBottom: 18 }}>{msg}</div>}
         {err && <div className="notice notice--error" style={{ marginBottom: 18 }}>{err}</div>}
 
-        <div className="account-grid">
-          <section className="card panel-pad">
-            <div className="panel-head" style={{ marginBottom: 18 }}>
-              <div><p className="eyebrow">Your details</p><h2 style={{ marginTop: 6, fontSize: '1.35rem' }}>Profile</h2></div>
-              <Icon name="user" size={22} />
+        <section className="panel" style={{ marginTop: 28 }}>
+          <div className="panel-head"><div><p className="eyebrow">Your words</p><h2 style={{ marginTop: 6 }}>My reviews</h2></div></div>
+          {reviews.length === 0 ? (
+            <EmptyState icon="star" title="No reviews yet" description="Bought something you love? Leave a note for other parents below." />
+          ) : (
+            <div className="review-list">
+              {reviews.map((r: any) => (
+                <article key={r._id} className="review-entry">
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 }}>
+                    <div>
+                      <p style={{ fontWeight: 700 }}>{r.title || r.product?.name}</p>
+                      {r.title && <p className="muted" style={{ fontSize: '.82rem' }}>{r.product?.name}</p>}
+                    </div>
+                    <StarRow rating={r.rating} />
+                  </div>
+                  <p className="muted" style={{ fontSize: '.9rem', marginTop: 8 }}>{r.comment}</p>
+                </article>
+              ))}
             </div>
-            <form onSubmit={saveProfile} className="form-grid">
-              <div><label className="label" htmlFor="acc-name">Name</label><input id="acc-name" className="input" value={profile.name} onChange={e=>setProfile({...profile, name:e.target.value})} /></div>
-              <div><label className="label" htmlFor="acc-email">Email</label><input id="acc-email" className="input" value={user?.email || ''} disabled /></div>
-              <div><label className="label" htmlFor="acc-phone">Mobile number</label><input id="acc-phone" className="input" value={profile.phone} onChange={e=>setProfile({...profile, phone:e.target.value})} /></div>
-              <button className="btn btn-primary" type="submit" style={{ justifySelf: 'start' }}>Save profile <Icon name="check" size={17} /></button>
-            </form>
-          </section>
+          )}
+        </section>
 
+        <div className="account-grid" style={{ marginTop: 28 }}>
           <section className="card panel-pad">
             <div className="panel-head" style={{ marginBottom: 18 }}>
               <div><p className="eyebrow">Share the love</p><h2 style={{ marginTop: 6, fontSize: '1.35rem' }}>Write a review</h2></div>
@@ -102,10 +111,29 @@ function AccountInner() {
                 </select>
               </div>
               <div>
-                <label className="label" htmlFor="rev-rating">Rating</label>
-                <select id="rev-rating" className="select" value={reviewForm.rating} onChange={e=>setReviewForm({...reviewForm, rating: Number(e.target.value)})}>
-                  {[5,4,3,2,1].map(n => <option key={n} value={n}>{n} star{n>1?'s':''}</option>)}
-                </select>
+                <span className="label" id="rev-rating-label">Rating</span>
+                <div className="review-rating-control">
+                  <div className="review-rating-stars" role="radiogroup" aria-label="Rating" aria-labelledby="rev-rating-label"
+                    onKeyDown={event => {
+                      const keys: Record<string, number> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -5, End: 5 };
+                      const change = keys[event.key];
+                      if (change === undefined) return;
+                      event.preventDefault();
+                      const next = Math.max(1, Math.min(5, change === -5 ? 1 : change === 5 ? 5 : reviewForm.rating + change));
+                      setReviewForm(current => ({ ...current, rating: next }));
+                      event.currentTarget.querySelector<HTMLButtonElement>(`[data-rating="${next}"]`)?.focus();
+                    }}>
+                    {[1, 2, 3, 4, 5].map(rating => (
+                      <button key={rating} data-rating={rating} type="button" role="radio" aria-checked={reviewForm.rating === rating}
+                        aria-label={`${rating} out of 5 stars`} tabIndex={reviewForm.rating === rating ? 0 : -1}
+                        className={`review-rating-star ${rating <= reviewForm.rating ? 'selected' : ''}`}
+                        onClick={() => setReviewForm(current => ({ ...current, rating }))}>
+                        <Icon name="star" size={24} fill={rating <= reviewForm.rating} />
+                      </button>
+                    ))}
+                  </div>
+                  <span className="review-rating-value" aria-live="polite">{reviewForm.rating}/5</span>
+                </div>
               </div>
               <div><label className="label" htmlFor="rev-title">Title (optional)</label><input id="rev-title" className="input" value={reviewForm.title} onChange={e=>setReviewForm({...reviewForm, title:e.target.value})} /></div>
               <div><label className="label" htmlFor="rev-comment">Comment</label><textarea id="rev-comment" className="textarea" value={reviewForm.comment} onChange={e=>setReviewForm({...reviewForm, comment:e.target.value})} required /></div>
@@ -145,26 +173,17 @@ function AccountInner() {
           )}
         </section>
 
-        <section className="panel" style={{ marginTop: 28 }}>
-          <div className="panel-head"><div><p className="eyebrow">Your words</p><h2 style={{ marginTop: 6 }}>My reviews</h2></div></div>
-          {reviews.length === 0 ? (
-            <EmptyState icon="star" title="No reviews yet" description="Bought something you love? Leave a note for other parents above." />
-          ) : (
-            <div className="review-list">
-              {reviews.map((r: any) => (
-                <article key={r._id} className="review-entry">
-                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 }}>
-                    <div>
-                      <p style={{ fontWeight: 700 }}>{r.title || r.product?.name}</p>
-                      {r.title && <p className="muted" style={{ fontSize: '.82rem' }}>{r.product?.name}</p>}
-                    </div>
-                    <StarRow rating={r.rating} />
-                  </div>
-                  <p className="muted" style={{ fontSize: '.9rem', marginTop: 8 }}>{r.comment}</p>
-                </article>
-              ))}
-            </div>
-          )}
+        <section className="card panel-pad" style={{ marginTop: 28 }}>
+          <div className="panel-head" style={{ marginBottom: 18 }}>
+            <div><p className="eyebrow">Your details</p><h2 style={{ marginTop: 6, fontSize: '1.35rem' }}>Profile</h2></div>
+            <Icon name="user" size={22} />
+          </div>
+          <form onSubmit={saveProfile} className="form-grid">
+            <div><label className="label" htmlFor="acc-name">Name</label><input id="acc-name" className="input" value={profile.name} onChange={e=>setProfile({...profile, name:e.target.value})} /></div>
+            <div><label className="label" htmlFor="acc-email">Email</label><input id="acc-email" className="input" value={user?.email || ''} disabled /></div>
+            <div><label className="label" htmlFor="acc-phone">Mobile number</label><input id="acc-phone" className="input" value={profile.phone} onChange={e=>setProfile({...profile, phone:e.target.value})} /></div>
+            <button className="btn btn-primary" type="submit" style={{ justifySelf: 'start' }}>Save profile <Icon name="check" size={17} /></button>
+          </form>
         </section>
       </div>
       <Toast message={msg} />

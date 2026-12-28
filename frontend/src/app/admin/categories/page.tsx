@@ -4,6 +4,9 @@ import { AdminShell } from '@/components/AdminShell';
 import { api, uploadFile } from '@/lib/api';
 import { EmptyState, Icon } from '@/components/ui';
 
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
+const MAX_IMAGE_SIZE = 8 * 1024 * 1024;
+
 export default function AdminCategoriesPage() {
   const [cats, setCats] = useState<any[]>([]);
   const [name, setName] = useState('');
@@ -18,6 +21,8 @@ export default function AdminCategoriesPage() {
 
   const uploadNew = async (file: File | null) => {
     if (!file) return;
+    if (!IMAGE_TYPES.includes(file.type)) { setErr('Choose a JPG, PNG, WebP, GIF or AVIF image.'); return; }
+    if (file.size > MAX_IMAGE_SIZE) { setErr('Image must be 8 MB or smaller.'); return; }
     setUploading(true); setErr('');
     try { const res = await uploadFile('/admin/uploads/image', file); setImage(res.url); setMsg('Image uploaded.'); }
     catch (e:any) { setErr(e.message || 'Upload failed'); }
@@ -25,6 +30,8 @@ export default function AdminCategoriesPage() {
   };
   const uploadRow = async (id: string, file: File | null) => {
     if (!file) return;
+    if (!IMAGE_TYPES.includes(file.type)) { setErr('Choose a JPG, PNG, WebP, GIF or AVIF image.'); return; }
+    if (file.size > MAX_IMAGE_SIZE) { setErr('Image must be 8 MB or smaller.'); return; }
     setRowUploading(id); setErr('');
     try {
       const res = await uploadFile('/admin/uploads/image', file);
@@ -54,8 +61,15 @@ export default function AdminCategoriesPage() {
               <input id="cat-img" className="input" style={{ flex: 1, minWidth: 220 }} value={image} onChange={e=>setImage(e.target.value)} placeholder="https://... or upload" />
               <label className="admin-upload">
                 {uploading ? 'Uploading…' : 'Upload image'}
-                <input type="file" accept="image/*" disabled={uploading} onChange={e=>uploadNew(e.target.files?.[0] || null)} />
+                <input type="file" accept={IMAGE_TYPES.join(',')} disabled={uploading} onChange={e=>{ uploadNew(e.target.files?.[0] || null); e.currentTarget.value = ''; }} />
               </label>
+            </div>
+            <div className="category-image-preview">
+              {image ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={image} alt="Category image" />
+              ) : <div className="category-image-fallback" aria-label="No category image"><Icon name="layers" size={22} /></div>}
+              {image && <button type="button" className="btn btn-outline btn-sm" onClick={() => setImage('')}>Remove image</button>}
             </div>
           </div>
           <div className="span-2"><button className="btn btn-primary" type="submit">Add category <Icon name="plus" size={16} /></button></div>
@@ -78,8 +92,15 @@ export default function AdminCategoriesPage() {
                     <input className="input" value={c.image||''} onChange={e=>setCats(cats.map(x=>x._id===c._id?{...x,image:e.target.value}:x))} placeholder="Image URL" />
                     <label className="admin-upload" style={{ paddingInline: 12 }}>
                       {rowUploading===c._id ? '…' : 'Upload'}
-                      <input type="file" accept="image/*" disabled={!!rowUploading} onChange={e=>uploadRow(c._id, e.target.files?.[0] || null)} />
+                      <input type="file" accept={IMAGE_TYPES.join(',')} disabled={!!rowUploading} onChange={e=>{ uploadRow(c._id, e.target.files?.[0] || null); e.currentTarget.value = ''; }} />
                     </label>
+                  </div>
+                  <div className="category-image-preview">
+                    {c.image ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={c.image} alt="Category image" />
+                    ) : <div className="category-image-fallback" aria-label="No category image"><Icon name="layers" size={22} /></div>}
+                    {c.image && <button type="button" className="btn btn-outline btn-sm" onClick={()=>setCats(cats.map(x=>x._id===c._id?{...x,image:''}:x))}>Remove image</button>}
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
@@ -94,6 +115,11 @@ export default function AdminCategoriesPage() {
           </div>
         )}
       </section>
+      <style jsx>{`
+        .category-image-preview { display: flex; align-items: center; gap: 10px; margin-top: 10px; min-height: 64px; }
+        .category-image-preview img, .category-image-fallback { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; }
+        .category-image-fallback { display: grid; place-items: center; color: rgb(var(--brand-700)); background: rgb(var(--brand-100)); }
+      `}</style>
     </AdminShell>
   );
 }

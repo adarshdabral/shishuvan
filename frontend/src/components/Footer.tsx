@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useSiteContent } from '@/lib/siteContent';
+import { BUSINESS_EMAIL, useSiteContent, whatsappChatUrl } from '@/lib/siteContent';
 import { Icon } from './ui';
 
 export function Footer() {
@@ -11,11 +11,16 @@ export function Footer() {
       <div className="wrap">
         <div className="footer-top">
           <div className="footer-brand">
-            <Link className="logo" href="/">Shishu<span>Van</span><i className="logo-star">✦</i></Link>
+            <Link className="logo" href="/" aria-label="ShishuVan home">
+              {links.logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={links.logoUrl} alt="" />
+              ) : <>Shishu<span>Van</span><i className="logo-star">✦</i></>}
+            </Link>
             <p>Soft fabrics, joyful prints and age-perfect fits for every little chapter — from first cuddles to big-kid adventures.</p>
             <div className="footer-social">
-              {links.whatsappUrl && <a href={links.whatsappUrl} target="_blank" rel="noreferrer" aria-label="WhatsApp support"><Icon name="phone" size={18} /></a>}
-              {links.email && <a href={`mailto:${links.email}`} aria-label="Email us"><Icon name="mail" size={18} /></a>}
+              <a href={whatsappChatUrl(links.whatsappUrl)} target="_blank" rel="noreferrer" aria-label="Chat with us on WhatsApp"><Icon name="phone" size={18} /></a>
+              <a href={`mailto:${BUSINESS_EMAIL}`} aria-label={`Email us at ${BUSINESS_EMAIL}`}><Icon name="mail" size={18} /></a>
               {links.instagramUrl && <a href={links.instagramUrl} target="_blank" rel="noreferrer" aria-label="Instagram"><Icon name="sparkle" size={18} /></a>}
               {links.facebookUrl && <a href={links.facebookUrl} target="_blank" rel="noreferrer" aria-label="Facebook"><Icon name="info" size={18} /></a>}
               <Link href="/account" aria-label="My account"><Icon name="user" size={18} /></Link>
@@ -43,8 +48,8 @@ export function Footer() {
           <div>
             <h3 className="footer-title">Help &amp; care</h3>
             <Link href="/#faqs">FAQs</Link>
-            {links.whatsappUrl && <a href={links.whatsappUrl} target="_blank" rel="noreferrer">WhatsApp support</a>}
-            {links.email && <a href={`mailto:${links.email}`}>{links.email}</a>}
+            <a href={whatsappChatUrl(links.whatsappUrl)} target="_blank" rel="noreferrer">Chat with us</a>
+            <a href={`mailto:${BUSINESS_EMAIL}`}>{BUSINESS_EMAIL}</a>
             <Link href="/account">My account &amp; orders</Link>
             <Link href="/login">Sign in</Link>
           </div>
@@ -63,6 +68,7 @@ export function Footer() {
         .logo { font-weight: 700; font-size: 1.55rem; letter-spacing: -.055em; display: inline-flex; align-items: baseline; }
         .logo span { color: var(--primary); }
         .logo-star { color: var(--blush-300); font-size: .78rem; margin-left: 3px; font-style: normal; }
+        .logo img { display: block; width: auto; max-width: 180px; height: auto; max-height: 42px; object-fit: contain; }
         .footer-social { display: flex; gap: 10px; margin-top: 20px; }
         .footer-social a { width: 40px; height: 40px; border-radius: 12px; background: rgb(var(--brand-50)); color: rgb(var(--brand-700)); display: grid; place-items: center; transition: all .2s; }
         .footer-social a:hover { background: var(--primary); color: #fff; }

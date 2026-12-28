@@ -51,6 +51,7 @@ async function buildCartResponse(cart, userId) {
         ageGroupLabel: variant.ageGroupLabel,
         minAgeMonths: variant.minAgeMonths,
         maxAgeMonths: variant.maxAgeMonths,
+        attributes: variant.attributes || [],
         price: variant.price,
         discountedPrice: variant.discountedPrice,
         stock: variant.stock,
@@ -145,6 +146,74 @@ export async function addToCart(req, res) {
   }
   await cart.save();
   res.json({ success: true, cart: await buildCartResponse(cart, req.user._id), message: 'Added to cart' });
+}
+
+export async function mergeGuestCart(req, res) {
+  const schema = z.object({
+    items: z.array(z.object({
+      productId: z.string().regex(/^[a-f\d]{24}$/i),
+      variantId: z.string().regex(/^[a-f\d]{24}$/i),
+      quantity: z.number().int().min(1).max(20),
+    })).max(100),
+  });
+  const { items } = schema.parse(req.body);
+
+  const quantitiesByVariant = new Map();
+  for (const guestItem of items) {
+    const previous = quantitiesByVariant.get(guestItem.variantId);
+    if (previous && previous.productId !== guestItem.productId) {
+      throw new HttpError(400, 'A cart variant is associated with more than one product');
+    }
+    quantitiesByVariant.set(guestItem.variantId, {
+      productId: guestItem.productId,
+      quantity: (previous?.quantity || 0) + guestItem.quantity,
+    });
+  }
+
+  const guestLines = await Promise.all([...quantitiesByVariant].map(async ([variantId, line]) => {
+    const [product, variant] = await Promise.all([
+      Product.findById(line.productId),
+      ProductVariant.findById(variantId),
+    ]);
+    if (!product || !product.isActive) throw new HttpError(404, 'A guest cart product is no longer available');
+    if (!variant || !variant.isActive || String(variant.product) !== String(product._id)) {
+      throw new HttpError(404, 'A guest cart variant is no longer available');
+    }
+    return { product, variant, quantity: line.quantity };
+  }));
+
+  let cart = await Cart.findOne({ user: req.user._id });
+  if (!cart) cart = new Cart({ user: req.user._id, items: [] });
+
+  const additions = guestLines.map(({ product, variant, quantity }) => {
+    const existing = cart.items.find((item) => String(item.variant) === String(variant._id));
+    const mergedQuantity = quantity + (existing?.quantity || 0);
+    if (mergedQuantity > 20) throw new HttpError(400, 'Maximum quantity per item is 20');
+    if (variant.stock < mergedQuantity) {
+      throw new HttpError(400, `Only ${variant.stock} unit(s) available for this variant`);
+    }
+    return { product, variant, quantity: mergedQuantity, existing };
+  });
+
+  for (const { product, variant, quantity, existing } of additions) {
+    if (existing) {
+      existing.quantity = quantity;
+      existing.priceSnapshot = variant.discountedPrice ?? variant.price;
+    } else {
+      cart.items.push({
+        product: product._id,
+        variant: variant._id,
+        quantity,
+        priceSnapshot: variant.discountedPrice ?? variant.price,
+        nameSnapshot: product.name,
+        ageGroupSnapshot: variant.ageGroupLabel,
+        imageSnapshot: variant.images?.[0]?.url || product.images?.[0]?.url || '',
+      });
+    }
+  }
+
+  await cart.save();
+  res.json({ success: true, cart: await buildCartResponse(cart, req.user._id) });
 }
 
 export async function updateCartItem(req, res) {

@@ -73,8 +73,6 @@ test.describe('storefront routes and quality', () => {
       await expect(page.locator('body')).toBeVisible();
       await expectNoHorizontalOverflow(page);
     }
-    // shop is gated to signed-in shoppers; authenticate before checking product links
-    await login(page, CUSTOMER, '/shop');
     await page.goto('/shop');
     const firstProduct = page.locator('a[href^="/product/"]').first();
     await expect(firstProduct).toBeVisible();
@@ -85,6 +83,77 @@ test.describe('storefront routes and quality', () => {
       await expect(page.locator('h1')).toBeVisible();
       await expectNoBrokenImages(page);
     }
+  });
+
+  test('guest can follow the homepage shop CTA without signing in', async ({ page }) => {
+    await page.goto('/');
+    const shopLink = page.locator('.hero-actions a.btn-primary');
+    await expect(shopLink).toHaveAttribute('href', '/shop');
+    await shopLink.click();
+    await expect(page).toHaveURL(/\/shop$/);
+    await expect(page.getByText('Authentication required')).toHaveCount(0);
+  });
+
+  test('guest cart survives checkout sign-in and returns with delivery details', async ({ page }) => {
+    await page.goto('/shop');
+    const firstProduct = page.locator('a[href^="/product/"]').first();
+    await expect(firstProduct).toBeVisible();
+    await firstProduct.click();
+    const productName = await page.locator('.pdp-info h1').innerText();
+    await page.getByRole('button', { name: /Add to bag/ }).click();
+    await expect(page.getByRole('status')).toContainText(/added to your bag/i);
+
+    await page.goto('/cart');
+    await expect(page.locator('.cart-item')).toHaveCount(1);
+    await page.getByRole('link', { name: /Continue to checkout/ }).click();
+    await page.getByLabel('Full name').fill('Test Shopper');
+    await page.getByLabel('Email', { exact: true }).fill('shopper@example.test');
+    await page.getByLabel('Mobile number').fill('9876543210');
+    await page.getByLabel('Address line 1').fill('12 Test Street');
+    await page.getByLabel('City').fill('Mumbai');
+    await page.getByLabel('State').fill('Maharashtra');
+    await page.getByLabel('PIN code').fill('400001');
+    await page.getByRole('button', { name: /Sign in to continue/ }).click();
+
+    await login(page, CUSTOMER, '/checkout');
+    await expect(page).toHaveURL(/\/checkout$/);
+    await expect(page.getByLabel('Full name')).toHaveValue('Test Shopper');
+    await expect(page.getByText(productName).first()).toBeVisible();
+  });
+
+  test('review summary links to reviews and rating stars support keyboard selection', async ({ page }) => {
+    await page.goto('/shop');
+    const firstProduct = page.locator('a[href^="/product/"]').first();
+    await expect(firstProduct).toBeVisible();
+    await firstProduct.click();
+    const reviewLink = page.locator('.pdp-rating');
+    await expect(reviewLink).toHaveAttribute('href', '#reviews');
+    await reviewLink.click();
+    await expect(page).toHaveURL(/#reviews$/);
+    await expect(page.locator('#reviews')).toBeInViewport();
+
+    await login(page, CUSTOMER, '/account');
+    await page.goto('/account');
+    const rating = page.getByRole('radiogroup', { name: 'Rating' });
+    await expect(rating).toBeVisible();
+    const threeStars = rating.getByRole('radio', { name: '3 out of 5 stars' });
+    await threeStars.click();
+    await expect(threeStars).toBeChecked();
+    await expect(page.getByText('3/5', { exact: true })).toBeVisible();
+    await threeStars.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(rating.getByRole('radio', { name: '2 out of 5 stars' })).toBeChecked();
+    await expect(page.getByText('2/5', { exact: true })).toBeVisible();
+  });
+
+  test('desktop and mobile navigation expose the same active destination', async ({ page }) => {
+    await page.goto('/shop');
+    const desktopShopLink = page.locator('.main-nav a[href="/shop"]');
+    await expect(desktopShopLink).toHaveAttribute('aria-current', 'page');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await expect(page.locator('.mmenu a[href="/shop"]').first()).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('.mmenu a[href="/#growing"]')).toBeVisible();
   });
 
   test('scrollytelling story changes active chapter on scroll and has static reduced-motion equivalent', async ({ browser }) => {
@@ -115,6 +184,71 @@ test.describe('storefront routes and quality', () => {
     // no sticky motion sections
     await expect(rp.locator('.st-story-sticky')).toHaveCount(0);
     await reduced.close();
+  });
+
+  test('brand story pins all three states cleanly on desktop and mobile', async ({ browser }) => {
+    for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      await page.goto('/');
+      const story = page.locator('#campaign.st-story');
+      const sticky = story.locator('.st-story-sticky');
+      const tabs = story.locator('.st-story-progress-steps [role="tab"]');
+      await expect(tabs).toHaveCount(3);
+      const scrollRange = await story.evaluate(element => element.clientHeight - window.innerHeight);
+      expect(scrollRange).toBeGreaterThanOrEqual(viewport.height * 3 - 2);
+
+      let initialStage: { width: number; height: number } | undefined;
+      for (let index = 0; index < 3; index += 1) {
+        await tabs.nth(index).click();
+        await expect(tabs.nth(index)).toHaveAttribute('aria-selected', 'true');
+        await expect.poll(async () => page.evaluate((activeIndex) => {
+          const shots = Array.from(document.querySelectorAll('.st-story-shot'));
+          return Number(getComputedStyle(shots[activeIndex]).opacity);
+        }, index)).toBeGreaterThan(0.95);
+        await expect.poll(() => page.evaluate(() => {
+          const sticky = document.querySelector('.st-story-sticky')!.getBoundingClientRect();
+          const headerHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h'));
+          return Math.abs(sticky.top - headerHeight);
+        })).toBeLessThanOrEqual(2);
+
+        const geometry = await page.evaluate((activeIndex) => {
+          const stickyRect = document.querySelector('.st-story-sticky')!.getBoundingClientRect();
+          const stageRect = document.querySelector('.st-story-stage')!.getBoundingClientRect();
+          const headerHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-h'));
+          const shots = Array.from(document.querySelectorAll('.st-story-shot')).map(shot => Number(getComputedStyle(shot).opacity));
+          return {
+            stickyTop: stickyRect.top,
+            headerHeight,
+            stage: { top: stageRect.top, bottom: stageRect.bottom, width: stageRect.width, height: stageRect.height },
+            shots,
+            copyVisible: getComputedStyle(document.querySelectorAll('.st-story-copy')[activeIndex]).visibility === 'visible',
+          };
+        }, index);
+        expect(Math.abs(geometry.stickyTop - geometry.headerHeight)).toBeLessThanOrEqual(2);
+        expect(geometry.stage.top).toBeGreaterThanOrEqual(geometry.headerHeight);
+        expect(geometry.stage.bottom).toBeLessThanOrEqual(viewport.height);
+        expect(geometry.shots[index]).toBeGreaterThan(0.95);
+        expect(geometry.shots.filter((_, shotIndex) => shotIndex !== index).every(opacity => opacity < 0.1)).toBe(true);
+        expect(geometry.copyVisible).toBe(true);
+        if (!initialStage) initialStage = geometry.stage;
+        else {
+          expect(Math.abs(geometry.stage.width - initialStage.width)).toBeLessThanOrEqual(1);
+          expect(Math.abs(geometry.stage.height - initialStage.height)).toBeLessThanOrEqual(1);
+        }
+      }
+
+      const release = await page.evaluate(() => {
+        const section = document.querySelector('#campaign.st-story')!;
+        window.scrollTo({
+          top: section.getBoundingClientRect().top + window.scrollY + section.clientHeight + 20,
+          behavior: 'instant',
+        });
+        return document.querySelector('.st-story-sticky')!.getBoundingClientRect().bottom;
+      });
+      expect(release).toBeLessThan(0);
+      await context.close();
+    }
   });
 });
 
@@ -262,6 +396,7 @@ test.describe('authentication routing', () => {
     await page.waitForLoadState('networkidle');
 
     const uploadedFilenames: string[] = [];
+    let createdProductId = '';
     try {
       const uploadResponsePromise = page.waitForResponse(response => (
         response.request().method() === 'POST' &&
@@ -289,6 +424,24 @@ test.describe('authentication routing', () => {
 
       await page.locator('#ap-name').fill('E2E Product With Uploaded Image');
       await page.locator('#ap-cat').selectOption({ label: 'Baby Clothing' });
+      await page.locator('#ap-v0-sku').fill(`E2E-IMG-${Date.now()}-A`);
+      await page.locator('#ap-v0-age').fill('1-2 years');
+      await page.locator('#ap-v0-min').fill('12');
+      await page.locator('#ap-v0-max').fill('24');
+      await page.locator('#ap-v0-price').fill('1200');
+      await page.getByRole('button', { name: 'Add attribute' }).nth(0).click();
+      await page.getByLabel('Attribute 1 name').nth(0).fill('Color');
+      await page.getByLabel('Attribute 1 value').nth(0).fill('Lavender');
+      await page.getByRole('button', { name: 'Add variant', exact: true }).click();
+      await page.locator('#ap-v1-sku').fill(`E2E-IMG-${Date.now()}-B`);
+      await page.locator('#ap-v1-age').fill('2-3 years');
+      await page.locator('#ap-v1-min').fill('24');
+      await page.locator('#ap-v1-max').fill('36');
+      await page.locator('#ap-v1-price').fill('1400');
+      await page.locator('#ap-v1-stock').fill('4');
+      await page.getByRole('button', { name: 'Add attribute' }).nth(1).click();
+      await page.getByLabel('Attribute 1 name').nth(1).fill('Size');
+      await page.getByLabel('Attribute 1 value').nth(1).fill('3Y');
       const createResponsePromise = page.waitForResponse(response => (
         response.request().method() === 'POST' &&
         new URL(response.url()).pathname === '/api/admin/products'
@@ -297,13 +450,27 @@ test.describe('authentication routing', () => {
       const createResponse = await createResponsePromise;
       const createPayload = await createResponse.json();
       expect(createResponse.status(), JSON.stringify(createPayload)).toBe(201);
+      createdProductId = createPayload.product._id;
       expect(createPayload.product.images).toHaveLength(2);
       expect(createPayload.product.images[0].url).toBe(uploadPayload.files[1].url);
       expect(createPayload.product.images[0].isPrimary).toBe(true);
-      await expect(page.getByText('Product created. Open it to add age variants.')).toBeVisible();
+      expect(createPayload.variants).toHaveLength(2);
+      expect(createPayload.variants[0].attributes[0]).toMatchObject({ key: 'Color', value: 'Lavender' });
+      expect(createPayload.variants[1].attributes[0]).toMatchObject({ key: 'Size', value: '3Y' });
+      await expect(page.getByText('Product and variants created.')).toBeVisible();
 
       await page.goto(`/admin/products/${createPayload.product._id}`);
       await expect(page.locator('.product-image-grid img')).toHaveCount(2);
+      await expect(page.getByText('2 variants')).toBeVisible();
+      await page.getByLabel('Attribute 1 value').nth(0).fill('Mauve');
+      const variantUpdatePromise = page.waitForResponse(response => (
+        response.request().method() === 'PUT' &&
+        new URL(response.url()).pathname.startsWith('/api/admin/variants/')
+      ));
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click();
+      const variantUpdate = await variantUpdatePromise;
+      expect(variantUpdate.status()).toBe(200);
+      await expect(page.getByLabel('Attribute 1 value').nth(0)).toHaveValue('Mauve');
       await page.getByRole('button', { name: 'Move image 2 up' }).click();
       const updateResponsePromise = page.waitForResponse(response => (
         response.request().method() === 'PUT' &&
@@ -316,6 +483,11 @@ test.describe('authentication routing', () => {
       expect(updatePayload.product.images[0].url).toBe(uploadPayload.files[0].url);
       expect(updatePayload.product.images[0].isPrimary).toBe(true);
     } finally {
+      if (createdProductId) {
+        await page.evaluate(async productId => {
+          await fetch(`/api/admin/products/${productId}`, { method: 'DELETE', credentials: 'include' });
+        }, createdProductId);
+      }
       await Promise.all(uploadedFilenames.flatMap(filename => [
         rm(path.resolve(process.cwd(), 'uploads', filename), { force: true }),
         rm(path.resolve(process.cwd(), '../backend/uploads', filename), { force: true }),
@@ -346,6 +518,63 @@ test.describe('authentication routing', () => {
 });
 
 test.describe('CMS edit reflects on homepage', () => {
+  test('admin logo changes are saved in CMS and applied to the header and footer', async ({ page }) => {
+    await login(page, ADMIN, '/admin/home');
+    await page.goto('/admin/home');
+    await page.getByRole('tab', { name: 'Links & bar' }).click();
+    const logoField = page.getByLabel('Site logo image');
+    const originalLogo = await logoField.inputValue();
+    const testLogo = '/images/ref/col-newborn.webp';
+    await logoField.fill(testLogo);
+    const saveResponsePromise = page.waitForResponse(response => response.url().endsWith('/api/admin/home-content') && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Save homepage' }).click();
+    const saveResponse = await saveResponsePromise;
+    expect(saveResponse.status(), JSON.stringify(await saveResponse.json())).toBe(200);
+    await expect(page.getByText('Homepage content saved. Your changes are live.')).toBeVisible();
+    await expect(page.locator('.admin-logo img')).toHaveAttribute('src', testLogo);
+    await page.goto('/');
+    await expect(page.locator('header .logo img')).toHaveAttribute('src', testLogo);
+    await expect(page.locator('footer .logo img')).toHaveAttribute('src', testLogo);
+
+    await page.goto('/admin/home');
+    await page.getByRole('tab', { name: 'Links & bar' }).click();
+    await page.getByLabel('Site logo image').fill(originalLogo);
+    await page.getByRole('button', { name: 'Save homepage' }).click();
+    if (!originalLogo) {
+      await page.goto('/');
+      await expect(page.locator('header .logo img')).toHaveCount(0);
+    }
+  });
+
+  test('category image preview and saved image appear in the storefront category menu', async ({ page }) => {
+    await login(page, ADMIN, '/admin/categories');
+    await page.goto('/admin/categories');
+    const categoryRow = page.locator('.form-grid.cols-3').first();
+    await expect(categoryRow).toBeVisible();
+    const name = await categoryRow.locator('input').nth(0).inputValue();
+    const imageField = categoryRow.locator('input[placeholder="Image URL"]');
+    const originalImage = await imageField.inputValue();
+    const testImage = '/images/ref/col-newborn.webp';
+    await imageField.fill(testImage);
+    await expect(categoryRow.locator('img[alt="Category image"]')).toHaveAttribute('src', testImage);
+    await categoryRow.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('Saved.')).toBeVisible();
+
+    await page.goto('/shop');
+    await page.getByRole('button', { name: /Shop by Category/ }).click();
+    const categoryLink = page.locator('.mega-links a').filter({ hasText: name });
+    await expect(categoryLink.locator('img')).toHaveAttribute('src', testImage);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await expect(page.locator('.mmenu-category img').first()).toHaveAttribute('src', testImage);
+
+    await page.goto('/admin/categories');
+    const restoreRow = page.locator('.form-grid.cols-3').filter({ has: page.locator(`input[value="${name}"]`) }).first();
+    await restoreRow.locator('input[placeholder="Image URL"]').fill(originalImage);
+    await restoreRow.getByRole('button', { name: 'Save' }).click();
+  });
+
   test('admin can edit hero content and homepage reflects it', async ({ page }) => {
     test.slow();
     await login(page, ADMIN, '/admin/home');
@@ -375,7 +604,7 @@ test.describe('CMS edit reflects on homepage', () => {
 });
 
 test.describe('commerce flow', () => {
-  test('customer can add to cart and place a pending order (Cashfree disabled)', async ({ page }) => {
+  test('customer can add to cart, pay securely and confirm the order', async ({ page }) => {
     test.slow();
     await login(page, CUSTOMER, '/shop');
     await page.goto('/shop');
@@ -405,9 +634,14 @@ test.describe('commerce flow', () => {
     await page.getByLabel('City').fill('Mumbai');
     await page.getByLabel('State').fill('MH');
     await page.getByLabel('PIN code').fill('400001');
-    await page.getByRole('button', { name: /Place order/i }).click();
+    await expect(page.getByText(/Cashfree/i)).toHaveCount(0);
+    await page.getByRole('button', { name: /Pay ₹/i }).click();
 
-    await expect(page.getByText('Order placed')).toBeVisible({ timeout: 20000 });
-    await expect(page.getByText(/KYC|not yet available|pending/i).first()).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Complete your payment' })).toBeVisible({ timeout: 20000 });
+    await page.getByRole('button', { name: /Complete payment/i }).click();
+
+    await expect(page.getByText('Payment confirmed')).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Your order is confirmed.')).toBeVisible();
+    await expect(page.getByText('Payment received.')).toBeVisible();
   });
 });

@@ -1,6 +1,6 @@
 # Shishuvan Store — Babycare E-commerce Platform
 
-Production-ready babycare e-commerce platform for **Shishuvan Store** with a Next.js storefront/admin UI, an Express API, MongoDB/Mongoose data layer, JWT auth, and Cashfree-ready payment architecture (**live payments remain disabled until KYC/merchant approval**).
+Production-ready babycare e-commerce platform for **Shishuvan Store** with a Next.js storefront/admin UI, an Express API, MongoDB/Mongoose data layer, JWT auth, and server-side Razorpay payment integration.
 
 ## Stack
 
@@ -9,7 +9,7 @@ Production-ready babycare e-commerce platform for **Shishuvan Store** with a Nex
 - **Database:** MongoDB + Mongoose
 - **Auth:** JWT (access + refresh tokens in HttpOnly cookies), bcrypt password hashing
 - **API:** REST (`/api/*`)
-- **Payments:** Cashfree integration-ready (disabled by default; no live transactions)
+- **Payments:** Razorpay (server-side order creation, HMAC signature verification, amount reconciliation, signed webhooks)
 
 ## Project structure
 
@@ -25,9 +25,10 @@ frontend/   # Next.js storefront + admin dashboard + Playwright E2E
 - Lavender & Milk storefront with layered hero parallax, sticky brand story, scroll-driven product showcase, and a closing CTA transition (reduced-motion static equivalents included).
 - Catalog with search, age/gender/category/price/availability filters.
 - Age-specific variants as purchasable units (variant owns price/SKU/stock; cart/orders store `variantId`).
-- Auth gate before shopping/cart/checkout.
-- Cart (DB-persisted), coupon application, gift wrap/custom message extras, checkout.
-- Order placement creates a **pending payment** order (no live Cashfree charge). Stock is reserved at placement.
+- Public catalog, product/review, search, and guest-cart access; sign-in is required only to place an order.
+- Guest carts persist in the browser and merge by variant into the account cart after sign-in; checkout address details survive the redirect.
+- Authenticated cart (DB-persisted), coupon application, gift wrap/custom message extras, checkout.
+- Checkout creates a server-side payment order for the exact validated total and opens a ShishuVan-branded payment flow; stock is reserved at checkout, failed payments release the reservation and support retry without duplicate orders.
 - Customer account: profile, order history/detail/invoice timeline, review submission.
 
 ### Admin
@@ -81,7 +82,7 @@ The seed script is idempotent (safe to re-run; does not reset passwords) and ref
 3. Edit text, CTAs, links, or images.
    - Images accept a site-relative path (`/images/...` or uploaded `/uploads/...`) or an `https://` URL.
    - Links accept site-relative paths (`/shop?...`), `#anchors`, or `https://` URLs.
-   - Use **Upload image** to upload a validated image (jpg/png/webp/gif/avif); the editor stores the returned `/uploads/...` path.
+   - Use **Upload image** to upload a validated image (jpg/png/webp/gif/avif); local development keeps `/uploads/...` paths, while production returns immutable Cloudflare R2 URLs.
 4. For repeatable sections (stages, category tiles, showcase cards, story chapters, value cards, trust badges, marquee phrases) use **Add / Remove / ↑ / ↓**.
 5. Click **Save homepage**. The public homepage reads the same content from `GET /api/catalog/landing` (`home` field) and updates on reload.
 6. Use **Reset to defaults** to restore the original seeded homepage content.
@@ -91,11 +92,18 @@ Notes:
 - The `/api/catalog/landing` contract is additive: existing `carousel`, `featuredProducts`, `testimonials`, and `faqs` fields remain unchanged.
 - Homepage content is validated server-side (Zod, strict keys, safe URLs, bounded lengths/counts) and uses optimistic concurrency (`revision`) to prevent accidental overwrites.
 
-## Cashfree note (important)
+## Payments (Razorpay)
 
-Cashfree is **not enabled**. Checkout places a pending order and records a clear “payment not yet available / pending KYC approval” note. No live transaction is initiated.
+Checkout uses a server-side payment flow:
 
-Do not enable `CASHFREE_ENABLED=true` until KYC/merchant approval is complete and server-side order creation + webhook signature verification + amount reconciliation are configured.
+1. `POST /api/orders/checkout` validates cart, stock, and totals, reserves stock, creates a provider order for the exact amount, and returns the public key ID plus order/payment metadata (`idempotencyKey` prevents duplicate checkouts).
+2. The browser completes payment, then `POST /api/orders/:id/verify-payment` verifies the HMAC-SHA256 signature on `order_id|payment_id`, fetches the payment server-side, and reconciles order ID, amount, currency, and captured status before marking the order paid/confirmed.
+3. `POST /api/orders/:id/fail-payment` releases reserved stock and coupon usage; `POST /api/orders/:id/retry-payment` re-reserves stock and creates a fresh provider order on the same order record.
+4. `POST /api/webhooks/razorpay` verifies the `X-Razorpay-Signature` HMAC-SHA256 against the raw request body using `RAZORPAY_WEBHOOK_SECRET` and reconciles payment events asynchronously.
+
+Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` on the backend only. The public key ID is returned by the checkout endpoint; **never expose the key secret or webhook secret to the frontend**. In the payment provider dashboard, configure the webhook URL `https://<your-api-host>/api/webhooks/razorpay` and subscribe to `payment.captured`, `payment.failed`, and relevant order events. Customer-facing checkout copy is ShishuVan-branded and does not mention the gateway name.
+
+In `NODE_ENV=test`, a simulated adapter runs with no external calls or secrets sent to the browser so automated tests can cover checkout, verification, failure, retry, and webhooks.
 
 ## Production preflight
 
@@ -106,7 +114,7 @@ npm run check:prod
 npm run check:prod -- --url https://your-api.onrender.com
 ```
 
-The preflight fails on missing/placeholder secrets, insecure cookie config, non-HTTPS client URL, localhost Mongo URI in production, or Cashfree being enabled before approval. Live mode also checks `/api/health/ready` and confirms homepage CMS content is seeded.
+The preflight fails on missing/placeholder or reused secrets (including all three Razorpay variables), insecure cookie config, non-HTTPS client URL, localhost Mongo URI in production, or the legacy Cashfree flag being enabled. Live mode also checks `/api/health/ready` and confirms homepage CMS content is seeded.
 
 ## Tests and checks
 
@@ -142,9 +150,9 @@ npm run test:e2e
 E2E coverage includes:
 - core routes (`/`, `/shop`, product detail, `/cart`, `/checkout`, `/login`, `/register`, `/account`)
 - console error / broken image / horizontal overflow checks (desktop/tablet/mobile viewports)
-- scroll-driven brand story behavior and reduced-motion static equivalents
+- scroll-driven brand story and product showcase behavior and reduced-motion static equivalents
 - admin CMS edit -> homepage reflection
-- customer commerce flow (login, add to bag, cart, checkout, pending/Cashfree-disabled confirmation)
+- customer commerce flow (login, add to bag, cart, checkout, payment confirmation, no gateway branding)
 
 ## CI
 
@@ -167,8 +175,23 @@ Do not set `NEXT_PUBLIC_API_URL` to the Render URL in production. That makes bro
   - `CLIENT_URLS=` optional comma-separated list if additional Vercel preview/custom origins must be allowed
   - `JWT_ACCESS_SECRET=<long random value>` and `JWT_REFRESH_SECRET=<different long random value>`
   - `COOKIE_SECURE=true`, `COOKIE_SAMESITE=lax`
-  - `CASHFREE_ENABLED=false` (until KYC approval)
+  - `MEDIA_STORAGE=r2`
+  - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
+  - `R2_PUBLIC_BASE_URL=https://<public-media-domain>` (HTTPS custom domain attached to the R2 bucket)
+  - `RAZORPAY_KEY_ID=<provider public key ID>`
+  - `RAZORPAY_KEY_SECRET=<provider key secret>` (backend only)
+  - `RAZORPAY_WEBHOOK_SECRET=<webhook secret set in the provider dashboard>`
+  - In the provider dashboard, set the webhook URL to `https://shishuvan.onrender.com/api/webhooks/razorpay` and subscribe to `payment.captured` and `payment.failed` events
   - override `ADMIN_SEED_PASSWORD` / `CUSTOMER_SEED_PASSWORD` before seeding production
+
+#### Cloudflare R2 media setup
+1. Create an R2 bucket for public storefront media.
+2. Create an R2 API token restricted to that bucket with object read/write permissions; set its account ID, access key ID, and secret on Render.
+3. Attach a Cloudflare-managed custom domain to the bucket and set that HTTPS origin as `R2_PUBLIC_BASE_URL`. Keep bucket administration private; serve only intended public image assets through the custom domain.
+4. Set `MEDIA_STORAGE=r2` and all five `R2_*` values on Render, then deploy the backend. The backend refuses to start in production if R2 configuration is incomplete.
+5. Before retiring any existing Render upload disk/files, run `node scripts/migrateUploadsToR2.js` from the backend directory on the existing service. It copies old files under the same `/uploads/<filename>` keys without deleting local copies or changing MongoDB references. The backend continues serving local legacy files and redirects migrated legacy paths to R2.
+
+Uploads use unique timestamp/random filenames and immutable cache headers. Replacing an image stores a new URL, so browser/CDN caches cannot keep showing the previous asset.
 
 ### Frontend (Vercel)
 - Framework preset: Next.js
@@ -180,7 +203,7 @@ Do not set `NEXT_PUBLIC_API_URL` to the Render URL in production. That makes bro
 
 ### Local development
 - `frontend/.env.local`: `NEXT_PUBLIC_API_URL=/api`, `BACKEND_ORIGIN=http://localhost:5001`. Keep browser requests on `/api`; direct backend URLs bypass the same-origin proxy and do not support the production cookie model.
-- `backend/.env`: `CLIENT_URL=http://localhost:3000`, `NODE_ENV=development`, `COOKIE_SECURE=false`, `COOKIE_SAMESITE=lax`.
+- `backend/.env`: `CLIENT_URL=http://localhost:3000`, `NODE_ENV=development`, `MEDIA_STORAGE=local`, `COOKIE_SECURE=false`, `COOKIE_SAMESITE=lax`.
 
 After deploy:
 - run `npm run seed` once against the production DB (with production-safe env values and changed seed passwords),
@@ -195,4 +218,4 @@ After deploy:
 - CORS origins are driven by `CLIENT_URL` / `CLIENT_URLS` (exact allowlist, credentials enabled); never use `*`.
 - Uploads are MIME + magic-byte validated and served with nosniff/immutable headers.
 - CMS URLs are allowlisted to safe site-relative or `https://` targets.
-- Cashfree remains disabled until KYC/merchant approval is complete.
+- Razorpay secrets stay on the backend; browser requests carry only the public key ID and a short-lived server-created order reference. Signatures are validated with constant-time comparison and payment amounts are reconciled against the order total.

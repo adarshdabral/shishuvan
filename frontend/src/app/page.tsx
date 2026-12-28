@@ -2,9 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { useAuth } from '@/lib/auth';
 import { api, formatINR } from '@/lib/api';
-import { DEFAULT_HOME_CONTENT, useSiteContent, type HeadingGroup } from '@/lib/siteContent';
+import { BUSINESS_EMAIL, DEFAULT_HOME_CONTENT, useSiteContent, whatsappChatUrl, type HeadingGroup } from '@/lib/siteContent';
 import { Icon, Toast, StarRow } from '@/components/ui';
 import { ProductCard } from '@/components/ProductCard';
 import { BrandStory, ClosingTransition, HeroVisualLayers, ProductShowcase } from '@/components/home/Scrollytelling';
@@ -25,7 +24,7 @@ const FALLBACK_TESTIMONIALS = [
 const FALLBACK_FAQS = [
   { _id: 'f1', question: 'How do I choose the right age variant?', answer: 'Use the age filter on the shop page or select the age option on a product page. Each variant shows its own price and availability.' },
   { _id: 'f2', question: 'Are prices different for different age groups?', answer: 'Yes. Each age variant is a separate option with its own price, stock, and availability, so you always see the correct price for the age you choose.' },
-  { _id: 'f3', question: 'Do I need an account to shop?', answer: 'Yes. Please sign in or create an account to add items to your bag, checkout, and track your orders.' },
+  { _id: 'f3', question: 'Do I need an account to shop?', answer: 'No account is needed to browse or add items to your bag. Sign in or create an account at checkout, or to track your orders.' },
 ];
 
 function safeHref(link: string | undefined, fallback = '/shop') {
@@ -63,16 +62,17 @@ function Heading({ group }: { group: HeadingGroup }) {
 }
 
 export default function HomePage() {
-  const { user, loading } = useAuth();
   const { home, carousel, featured, testimonials: cmsTestimonials, faqs: cmsFaqs } = useSiteContent();
   const router = useRouter();
   const [stage, setStage] = useState(0);
   const [products, setProducts] = useState<any[]>([]);
+  const [catalogCategories, setCatalogCategories] = useState<any[]>([]);
   const [toast, setToast] = useState('');
   const highlightsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     api('/catalog/products?limit=8').then(r => setProducts(r.products || [])).catch(() => {});
+    api('/catalog/categories').then(r => setCatalogCategories(r.categories || [])).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -82,9 +82,7 @@ export default function HomePage() {
   }, [toast]);
 
   const gate = (dest: string) => {
-    if (loading) return;
-    const safe = safeHref(dest);
-    router.push(user ? safe : `/login?next=${encodeURIComponent(safe)}`);
+    router.push(safeHref(dest));
   };
   const gateLink = (dest: string) => (e: React.MouseEvent) => {
     if (dest.startsWith('#')) return;
@@ -102,7 +100,7 @@ export default function HomePage() {
   const values = home.values.items.length ? home.values.items : DEFAULT_HOME_CONTENT.values.items;
   const currentStage = stages[Math.min(stage, stages.length - 1)];
   const words = home.marquee.length ? home.marquee : DEFAULT_HOME_CONTENT.marquee;
-  const whatsapp = safeHref(home.siteLinks.whatsappUrl, 'https://wa.me/919999999999');
+  const whatsapp = whatsappChatUrl(home.siteLinks.whatsappUrl);
   const scrollHighlights = (dir: number) => highlightsRef.current?.scrollBy({ left: dir * 340, behavior: 'smooth' });
   const hero = home.hero;
   const stickerLines = hero.stickerText.split('\n');
@@ -202,6 +200,7 @@ export default function HomePage() {
           <div className="bento-grid reveal stagger">
             {categories.map((c, i) => {
               const dest = `/shop?category=${encodeURIComponent(c.slug)}`;
+              const catalogImage = catalogCategories.find(category => category.slug === c.slug)?.image;
               return (
                 <a key={c.name} href={dest} onClick={gateLink(dest)} className={`bento-tile ${c.size} ${c.tone}`}>
                   <div className="bento-copy">
@@ -211,7 +210,7 @@ export default function HomePage() {
                     <span className="bento-cta">Explore <Icon name="arrow" size={16} /></span>
                   </div>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={safeImage(c.img)} alt={c.name} loading="lazy" />
+                  <img src={safeImage(catalogImage || c.img) || '/images/ref/col-newborn.webp'} alt={c.name} loading="lazy" />
                 </a>
               );
             })}
@@ -336,11 +335,14 @@ export default function HomePage() {
           <div>
             <Heading group={home.faqs} />
             {home.faqs.description && <p className="muted" style={{ marginTop: 14, maxWidth: '36ch' }}>{home.faqs.description}</p>}
-            {home.faqs.ctaLabel && (
-              <a className="btn btn-outline btn-sm" style={{ marginTop: 20 }} href={whatsapp} target="_blank" rel="noreferrer">
-                <Icon name="phone" size={16} /> {home.faqs.ctaLabel}
-              </a>
-            )}
+            <div className="faq-contact">
+              {home.faqs.ctaLabel && (
+                <a className="btn btn-outline btn-sm" href={whatsapp} target="_blank" rel="noreferrer">
+                  <Icon name="phone" size={16} /> {home.faqs.ctaLabel}
+                </a>
+              )}
+              <a className="textlink" href={`mailto:${BUSINESS_EMAIL}`}><Icon name="mail" size={15} /> {BUSINESS_EMAIL}</a>
+            </div>
           </div>
           <div className="faq-list">
             {faqs.map((f: any) => (
@@ -375,16 +377,16 @@ export default function HomePage() {
 
       <style jsx>{`
         .hero { background: var(--bg); padding: 58px 0 66px; position: relative; overflow: hidden; }
-        .hero-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 56px; align-items: center; }
+        .hero-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: clamp(28px, 4vw, 56px); align-items: center; }
         .hero-pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 99px; background: #fff; border: 1px solid rgb(var(--brand-200)); color: rgb(var(--brand-700)); font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; box-shadow: 0 6px 20px rgb(139 92 246 / .08); }
-        .hero h1 { font-size: clamp(3.2rem, 7vw, 5.8rem); line-height: .98; letter-spacing: -.055em; margin-top: 22px; }
+        .hero h1 { font-size: clamp(2.7rem, 6.4vw, 5.8rem); line-height: .98; letter-spacing: -.055em; margin-top: 22px; }
         .hero h1 em { font-family: var(--font-serif); font-style: italic; font-weight: 500; color: var(--primary); letter-spacing: -.02em; }
-        .hero-sub { color: var(--ink2); font-size: 1.08rem; line-height: 1.65; max-width: 46ch; margin-top: 22px; }
+        .hero-sub { color: var(--ink2); font-size: clamp(.96rem, 1.4vw, 1.08rem); line-height: 1.65; max-width: 46ch; margin-top: 22px; }
         .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
         .hero-trust { display: flex; align-items: center; gap: 22px; margin-top: 42px; flex-wrap: wrap; }
         .hero-trust strong { font-size: 1.05rem; font-weight: 700; }
         .hero-trust span { font-size: .78rem; color: var(--ink2); }
-        .section-block { padding: 78px 0; }
+        .section-block { padding: clamp(48px, 6vw, 78px) 0; }
         .stages-tabs { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 24px; scrollbar-width: thin; }
         .stage-tab { flex: 1 0 auto; min-width: 140px; text-align: left; background: rgb(255 255 255 / .72); border: 1px solid var(--line); border-radius: 18px; padding: 14px 18px; min-height: 70px; display: flex; flex-direction: column; gap: 2px; transition: all .25s; }
         .stage-tab strong { font-size: .98rem; font-weight: 700; color: var(--ink); }
@@ -392,7 +394,7 @@ export default function HomePage() {
         .stage-tab:hover { border-color: rgb(var(--brand-300)); }
         .stage-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; box-shadow: 0 12px 26px rgb(41 35 59 / .18); }
         .stage-tab.active strong { color: #fff; } .stage-tab.active span { color: rgb(var(--brand-200)); }
-        .stage-showcase { display: grid; grid-template-columns: .85fr 1.15fr; gap: 42px; align-items: center; }
+        .stage-showcase { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: clamp(24px, 4vw, 42px); align-items: center; }
         .stage-visual { border-radius: 30px; overflow: hidden; aspect-ratio: 4 / 4.4; position: relative; background: #fff; box-shadow: 0 22px 50px rgb(41 35 59 / .13); }
         .stage-visual img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .5s ease; }
         .stage-visual img.on { opacity: 1; }
@@ -402,7 +404,7 @@ export default function HomePage() {
         .stage-detail h3 { font-size: clamp(1.6rem, 2.8vw, 2.2rem); margin-bottom: 12px; }
         .stage-detail p.muted { max-width: 48ch; line-height: 1.7; }
         .stage-detail .btn { margin-top: 24px; }
-        .bento-grid { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 230px; gap: 18px; }
+        .bento-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 230px; gap: 18px; }
         .bento-tile { position: relative; border-radius: 26px; overflow: hidden; padding: 24px; display: flex; align-items: flex-end; transition: transform .3s, box-shadow .3s; }
         .bento-tile:hover { transform: translateY(-4px); box-shadow: 0 20px 40px rgb(76 29 149 / .14); }
         .bento-tile.big { grid-row: span 2; }
@@ -439,7 +441,7 @@ export default function HomePage() {
         .ff-body p { font-size: .82rem; }
         .ff-bottom { margin-top: auto; padding-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .ff-bottom strong { font-size: 1.15rem; }
-        .values-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+        .values-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
         .value-card { padding: 28px; }
         .value-icon { width: 52px; height: 52px; border-radius: 16px; background: rgb(var(--brand-100)); color: rgb(var(--brand-700)); display: grid; place-items: center; margin-bottom: 18px; }
         .value-card h3 { font-size: 1.3rem; margin-bottom: 10px; }
@@ -451,7 +453,9 @@ export default function HomePage() {
         .avatar-sm { width: 38px; height: 38px; border-radius: 50%; background: rgb(var(--blush-100)); color: rgb(var(--blush-600)); display: grid; place-items: center; font-weight: 700; }
         .quote-author strong { display: block; font-size: .88rem; }
         .quote-author small { color: var(--ink2); font-size: .76rem; }
-        .faq-layout { display: grid; grid-template-columns: .8fr 1.2fr; gap: 56px; align-items: start; }
+        .faq-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 20px; }
+        .faq-contact .textlink { display: inline-flex; align-items: center; gap: 7px; font-size: .88rem; }
+        .faq-layout { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: clamp(28px, 4vw, 56px); align-items: start; }
         .faq-layout h2 { font-size: clamp(1.9rem, 3.4vw, 2.7rem); margin-top: 12px; }
         .faq-list { display: grid; gap: 12px; }
         .faq-item { padding: 0 20px; }
@@ -461,23 +465,30 @@ export default function HomePage() {
         .faq-item[open] summary svg { transform: rotate(45deg); }
         .faq-item p { padding-bottom: 18px; font-size: .92rem; line-height: 1.7; }
         .newsletter { background: rgb(var(--blush-100)); padding: 58px 0; margin-top: 20px; }
-        .newsletter-inner { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; }
+        .newsletter-inner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 40px); align-items: center; }
         .newsletter h2 { font-size: clamp(1.8rem, 3.2vw, 2.5rem); margin: 12px 0 10px; max-width: 24ch; }
         .newsletter form { display: flex; gap: 10px; flex-wrap: wrap; }
-        .newsletter input { flex: 1; min-width: 220px; }
-        @media (max-width: 1080px) { .home-product-grid { grid-template-columns: repeat(2, 1fr); } .bento-grid { grid-template-columns: repeat(2, 1fr); } .bento-tile.wide { grid-column: span 2; } }
+        .newsletter input { flex: 1; min-width: 180px; }
+        @media (max-width: 1080px) { .home-product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bento-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bento-tile.wide { grid-column: span 2; } }
         @media (max-width: 860px) {
           .hero-grid, .stage-showcase, .faq-layout, .newsletter-inner { grid-template-columns: 1fr; }
           .hero { padding: 36px 0 48px; }
+          .hero h1 { font-size: clamp(2.6rem, 7.2vw, 4.2rem); }
           .values-grid { grid-template-columns: 1fr; }
-          .section-block { padding: 56px 0; }
+          .section-block { padding: 52px 0; }
         }
         @media (max-width: 560px) {
           .home-product-grid { grid-template-columns: 1fr; }
           .bento-grid { grid-template-columns: 1fr; grid-auto-rows: 210px; }
           .bento-tile.big, .bento-tile.wide { grid-column: span 1; grid-row: span 1; }
-          .bento-tile img { width: 48%; }
-          .hero-trust { gap: 14px; }
+          .bento-tile { padding: 18px; }
+          .bento-tile img { width: 46%; }
+          .hero h1 { font-size: clamp(2.35rem, 10.5vw, 3.2rem); }
+          .hero-actions .btn { flex: 1 1 160px; }
+          .hero-trust { gap: 14px; margin-top: 28px; }
+          .ff-bottom { flex-wrap: wrap; }
+          .newsletter input { min-width: 0; width: 100%; }
+          .newsletter form .btn { width: 100%; }
         }
       `}</style>
     </div>

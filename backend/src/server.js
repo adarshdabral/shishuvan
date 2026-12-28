@@ -15,6 +15,7 @@ import authRoutes from './routes/authRoutes.js';
 import catalogRoutes from './routes/catalogRoutes.js';
 import cartRoutes from './routes/cartRoutes.js';
 import orderRoutes from './routes/orderRoutes.js';
+import webhookRoutes from './routes/webhookRoutes.js';
 import profileRoutes from './routes/profileRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 
@@ -33,7 +34,10 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({
+  limit: '1mb',
+  verify: (req, _res, buf) => { req.rawBody = buf.toString('utf8'); },
+}));
 app.use(cookieParser());
 
 const uploadsDir = path.resolve(process.cwd(), 'uploads');
@@ -44,7 +48,15 @@ app.use('/uploads', (req, res, next) => {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.removeHeader('Content-Security-Policy');
   next();
-}, express.static(uploadsDir, { dotfiles: 'deny', fallthrough: false }));
+});
+app.use('/uploads', express.static(uploadsDir, { dotfiles: 'deny' }));
+app.get('/uploads/:filename', (req, res, next) => {
+  const { filename } = req.params;
+  if (env.mediaStorage !== 'r2' || !/^[a-zA-Z0-9._-]+$/.test(filename)) return next();
+  const localFile = path.join(uploadsDir, filename);
+  if (fs.existsSync(localFile)) return next();
+  res.redirect(302, `${env.r2PublicBaseUrl}/uploads/${encodeURIComponent(filename)}`);
+});
 
 // Baseline protection for the whole API; auth and coupon endpoints get tighter limits.
 // Automated E2E runs make many requests from one IP, so relax limits only in test mode.
@@ -80,6 +92,7 @@ app.get('/api/health/ready', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/cart', cartRoutes);
+app.use('/api/webhooks', webhookRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/profile', profileRoutes);
 app.use('/api/admin', adminRoutes);

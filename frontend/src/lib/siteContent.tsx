@@ -31,6 +31,28 @@ export type ValueItem = {
   title: string; text: string;
 };
 
+/** Fixed business contact details shown across the storefront. */
+export const BUSINESS_EMAIL = 'shishuvanstore@gmail.com';
+export const WHATSAPP_NUMBER = '919187702983';
+export const WHATSAPP_URL = `https://wa.me/${WHATSAPP_NUMBER}`;
+
+/** Resolves any chat link to the official ShishuVan WhatsApp click-to-chat URL. */
+export function whatsappChatUrl(value?: string) {
+  if (value) {
+    try {
+      const u = new URL(value);
+      const isWhatsAppHost = u.hostname === 'wa.me' || u.hostname === 'api.whatsapp.com' || u.hostname === 'www.whatsapp.com';
+      const phone = u.hostname === 'wa.me'
+        ? u.pathname.replace(/^\/+/, '').split('/')[0]
+        : u.searchParams.get('phone');
+      if (u.protocol === 'https:' && isWhatsAppHost && phone?.replace(/\D/g, '') === WHATSAPP_NUMBER) {
+        return u.toString();
+      }
+    } catch {}
+  }
+  return WHATSAPP_URL;
+}
+
 export type HomeContent = {
   hero: {
     pill: string; titleBefore: string; titleAccent: string; subtitle: string;
@@ -55,7 +77,7 @@ export type HomeContent = {
   };
   newsletter: HeadingGroup & { description: string; ctaLabel: string; successMessage: string };
   siteLinks: {
-    whatsappUrl: string; email: string; instagramUrl: string; facebookUrl: string;
+    logoUrl: string; whatsappUrl: string; email: string; instagramUrl: string; facebookUrl: string;
     announcement: { text: string; secondary: string; chatLabel: string };
   };
 };
@@ -203,8 +225,9 @@ export const DEFAULT_HOME_CONTENT: HomeContent = {
     successMessage: 'Welcome to the story — we’ll be in touch.',
   },
   siteLinks: {
-    whatsappUrl: 'https://wa.me/919999999999',
-    email: 'hello@shishuvanstore.com',
+    logoUrl: '',
+    whatsappUrl: WHATSAPP_URL,
+    email: BUSINESS_EMAIL,
     instagramUrl: '',
     facebookUrl: '',
     announcement: {
@@ -225,7 +248,11 @@ function mergeContent(remote: any): HomeContent {
     }
     return out;
   };
-  return merge(DEFAULT_HOME_CONTENT, remote) as HomeContent;
+  const content = merge(DEFAULT_HOME_CONTENT, remote) as HomeContent;
+  // Contact details are fixed store metadata: never let stale CMS values override them.
+  content.siteLinks.email = BUSINESS_EMAIL;
+  content.siteLinks.whatsappUrl = whatsappChatUrl(content.siteLinks.whatsappUrl);
+  return content;
 }
 
 type SiteContentValue = {

@@ -1,5 +1,9 @@
 // Canonical default homepage content. Mirrors frontend/src/lib/siteContent.tsx.
 // Used to bootstrap a fresh install and to fill any missing fields on read.
+export const BUSINESS_EMAIL = 'shishuvanstore@gmail.com';
+export const WHATSAPP_NUMBER = '919187702983';
+export const WHATSAPP_URL = `https://wa.me/${WHATSAPP_NUMBER}`;
+
 export const DEFAULT_HOME_CONTENT = {
   hero: {
     pill: 'New Season',
@@ -142,8 +146,9 @@ export const DEFAULT_HOME_CONTENT = {
     successMessage: 'Welcome to the story — we’ll be in touch.',
   },
   siteLinks: {
-    whatsappUrl: 'https://wa.me/919999999999',
-    email: 'hello@shishuvanstore.com',
+    logoUrl: '',
+    whatsappUrl: WHATSAPP_URL,
+    email: BUSINESS_EMAIL,
     instagramUrl: '',
     facebookUrl: '',
     announcement: {

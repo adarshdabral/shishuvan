@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const secretAssignment = /\b(?:CASHFREE_SECRET_KEY|JWT_ACCESS_SECRET|JWT_REFRESH_SECRET)\s*[:=]\s*/g;
+const secretAssignment = /\b(?:RAZORPAY_KEY_SECRET|RAZORPAY_WEBHOOK_SECRET|JWT_ACCESS_SECRET|JWT_REFRESH_SECRET)\s*[:=]\s*/g;
 const privateKeyHeader = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
 
 function assignedLiteral(value) {

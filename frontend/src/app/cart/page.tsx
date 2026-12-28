@@ -1,19 +1,21 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, formatINR } from '@/lib/api';
-import { Protected } from '@/components/Protected';
 import { GiftOptions } from '@/components/GiftOptions';
+import { useAuth } from '@/lib/auth';
+import { clearGuestCart, mergeGuestCartIntoAccount, readGuestCart, writeGuestCart, subscribeToGuestCart } from '@/lib/guestCart.mjs';
 import { EmptyState, Icon, LoadingState, PageHero, Toast } from '@/components/ui';
 
 export default function CartPage() {
-  return <Protected role="customer"><CartInner /></Protected>;
+  return <CartInner />;
 }
 
 type Nudge = { code: string; description: string; minOrderValue: number; subtotal: number; shortfall: number };
 type MovDetails = { code: 'MIN_ORDER_VALUE'; couponCode: string; minOrderValue: number; subtotal: number; shortfall: number; description: string };
 
 function CartInner() {
+  const { user } = useAuth();
   const [cart, setCart] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [coupon, setCoupon] = useState('');
@@ -22,16 +24,46 @@ function CartInner() {
   const [nudge, setNudge] = useState<Nudge | null>(null);
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api('/cart');
-      setCart(res.cart);
-      setNudge(res.cart.couponNudge || null);
+      if (user) {
+        const guestItems = readGuestCart();
+        const response = guestItems.length
+          ? await mergeGuestCartIntoAccount(api)
+          : (await api('/cart')).cart;
+        if (guestItems.length) clearGuestCart();
+        setCart(response);
+        setNudge(response.couponNudge || null);
+      } else {
+        const items = readGuestCart().map((item: any) => {
+          const unitPrice = item.variant.discountedPrice ?? item.variant.price;
+          return {
+            _id: item.variantId,
+            product: { _id: item.productId, ...item.product },
+            variant: { _id: item.variantId, ...item.variant },
+            quantity: item.quantity,
+            unitPrice,
+            lineTotal: unitPrice * item.quantity,
+            inStock: item.variant.stock >= item.quantity,
+            availableStock: item.variant.stock,
+          };
+        });
+        const subtotal = items.reduce((sum: number, item: any) => sum + item.lineTotal, 0);
+        setCart({
+          items, subtotal, discountTotal: 0, couponDiscount: 0, couponCode: null,
+          shippingCharge: 0, giftWrap: false, giftWrapCharge: 0, customMessage: '',
+          customMessageCharge: 0, grandTotal: subtotal, couponNudge: null,
+        });
+      }
     } catch (e: any) { setErr(e.message); }
     finally { setLoading(false); }
-  };
-  useEffect(() => { load(); }, []);
+  }, [user]);
+  useEffect(() => {
+    load();
+    const unsubscribe = subscribeToGuestCart(load);
+    return unsubscribe;
+  }, [load]);
 
   // Open the reminder automatically when a locked coupon becomes available.
   useEffect(() => {
@@ -46,15 +78,30 @@ function CartInner() {
 
   const updateQty = async (itemId: string, quantity: number) => {
     setErr(''); setMsg('');
-    try { const res = await api(`/cart/items/${itemId}`, { method: 'PATCH', json: { quantity } }); setCart(res.cart); }
+    try {
+      if (user) {
+        const res = await api(`/cart/items/${itemId}`, { method: 'PATCH', json: { quantity } });
+        setCart(res.cart);
+      } else {
+        writeGuestCart(readGuestCart().map((item: any) => item.variantId === itemId ? { ...item, quantity } : item));
+      }
+    }
     catch (e: any) { setErr(e.message); }
   };
   const removeItem = async (itemId: string) => {
     setErr(''); setMsg('');
-    try { const res = await api(`/cart/items/${itemId}`, { method: 'DELETE' }); setCart(res.cart); }
+    try {
+      if (user) {
+        const res = await api(`/cart/items/${itemId}`, { method: 'DELETE' });
+        setCart(res.cart);
+      } else {
+        writeGuestCart(readGuestCart().filter((item: any) => item.variantId !== itemId));
+      }
+    }
     catch (e: any) { setErr(e.message); }
   };
   const applyCoupon = async () => {
+    if (!user) { setErr('Sign in to apply a coupon. Your guest cart will be kept.'); return; }
     setErr(''); setMsg(''); setNudge(null);
     try {
       const res = await api('/cart/coupon', { method: 'POST', json: { code: coupon } });
@@ -75,6 +122,7 @@ function CartInner() {
     }
   };
   const removeCoupon = async () => {
+    if (!user) return;
     setErr(''); setMsg('');
     try { const res = await api('/cart/coupon', { method: 'DELETE' }); setCart(res.cart); setCoupon(''); }
     catch (e: any) { setErr(e.message); }
@@ -136,6 +184,7 @@ function CartInner() {
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
                             <span className="badge badge-brand">Age: {item.variant.ageGroupLabel}</span>
                             <span className="badge badge-muted">SKU: {item.variant.sku}</span>
+                            {item.variant.attributes?.map((attribute: any) => <span key={`${attribute.key}:${attribute.value}`} className="badge badge-muted">{attribute.key}: {attribute.value}</span>)}
                           </div>
                           <Link href={`/product/${item.product.slug}`} className="cart-item-title">{item.product.name}</Link>
                           <p className="muted" style={{ fontSize: '.84rem', marginTop: 4 }}>Unit price: {formatINR(item.unitPrice)}</p>
@@ -171,7 +220,7 @@ function CartInner() {
                 </div>
                 <div className="summary-total"><span>Total</span><span>{formatINR(cart.grandTotal)}</span></div>
 
-                <div style={{ marginTop: 22 }}>
+                {user ? <div style={{ marginTop: 22 }}>
                   <label className="label" htmlFor="coupon-input">Have a coupon code?</label>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input id="coupon-input" className="input" value={coupon} onChange={e => setCoupon(e.target.value)} placeholder="WELCOME10" onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyCoupon(); } }} />
@@ -183,15 +232,15 @@ function CartInner() {
                       <button type="button" onClick={removeCoupon} className="textlink" style={{ background: 'none', border: 0, padding: 0, fontSize: '.78rem' }}>Remove</button>
                     </div>
                   )}
-                </div>
+                </div> : <p className="subtle" style={{ marginTop: 18 }}>Sign in to apply a coupon. Your guest bag is saved on this device.</p>}
 
                 <Link href="/checkout" className="btn btn-primary btn-block" style={{ marginTop: 22 }}>
-                  Proceed to checkout <Icon name="arrow" size={18} className="arr" />
+                  {user ? 'Proceed to checkout' : 'Continue to checkout'} <Icon name="arrow" size={18} className="arr" />
                 </Link>
                 <p className="subtle" style={{ marginTop: 12, fontSize: '.76rem', textAlign: 'center' }}>Prices and stock are revalidated at checkout.</p>
               </div>
 
-              <GiftOptions cart={cart} onCartChange={setCart} />
+              {user && <GiftOptions cart={cart} onCartChange={setCart} />}
             </aside>
           </div>
         )}

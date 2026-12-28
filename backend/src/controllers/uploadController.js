@@ -1,6 +1,8 @@
 import path from 'path';
 import fs from 'fs';
 import { HttpError } from '../utils/httpError.js';
+import { env } from '../config/env.js';
+import { uploadMediaFile } from '../services/mediaStorage.js';
 
 const IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
 
@@ -44,6 +46,18 @@ export function fileToPublicUrl(filename) {
   return `/uploads/${encodeURIComponent(filename)}`;
 }
 
+async function fileResponse(file) {
+  const url = await uploadMediaFile(file);
+  return {
+    filename: file.filename,
+    originalName: file.originalname,
+    mimeType: file.mimetype,
+    size: file.size,
+    url,
+    path: url,
+  };
+}
+
 export async function uploadImage(_req, res) {
   const file = _req.file;
   if (!file) throw new HttpError(400, 'Image file is required (field name: file)');
@@ -51,18 +65,17 @@ export async function uploadImage(_req, res) {
     cleanup(file);
     throw new HttpError(400, 'Only valid image files are allowed (jpg, png, webp, gif, avif)');
   }
-  const url = fileToPublicUrl(file.filename);
+  let uploaded;
+  try {
+    uploaded = await fileResponse(file);
+  } catch (error) {
+    if (env.mediaStorage === 'r2') cleanup(file);
+    throw error;
+  }
   res.status(201).json({
     success: true,
-    file: {
-      filename: file.filename,
-      originalName: file.originalname,
-      mimeType: file.mimetype,
-      size: file.size,
-      url,
-      path: url,
-    },
-    url,
+    file: uploaded,
+    url: uploaded.url,
   });
 }
 
@@ -80,16 +93,12 @@ export async function uploadImages(_req, res) {
     cleanupAll(files);
     throw new HttpError(400, `Invalid image file: ${invalidFile.originalname}. Only valid jpg, png, webp, gif, avif files are allowed.`);
   }
-  const uploaded = files.map(file => {
-    const url = fileToPublicUrl(file.filename);
-    return {
-      filename: file.filename,
-      originalName: file.originalname,
-      mimeType: file.mimetype,
-      size: file.size,
-      url,
-      path: url,
-    };
-  });
+  let uploaded = [];
+  try {
+    for (const file of files) uploaded.push(await fileResponse(file));
+  } catch (error) {
+    if (env.mediaStorage === 'r2') cleanupAll(files);
+    throw error;
+  }
   res.status(201).json({ success: true, files: uploaded });
 }

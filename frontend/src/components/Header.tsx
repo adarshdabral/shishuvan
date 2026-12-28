@@ -4,7 +4,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
-import { useSiteContent } from '@/lib/siteContent';
+import { readGuestCart, subscribeToGuestCart } from '@/lib/guestCart.mjs';
+import { BUSINESS_EMAIL, useSiteContent, whatsappChatUrl } from '@/lib/siteContent';
 import { Icon } from './ui';
 
 const AGE_LINKS = ['0-3 months', '3-6 months', '6-12 months', '1-2 years', '2-6 months', '3-4 years'];
@@ -19,6 +20,7 @@ export function Header() {
   const { user, loading, logout } = useAuth();
   const { home } = useSiteContent();
   const links = home.siteLinks;
+  const logoUrl = links.logoUrl;
   const router = useRouter();
   const pathname = usePathname();
   const [mega, setMega] = useState<'shop' | 'age' | 'collections' | null>(null);
@@ -50,7 +52,15 @@ export function Header() {
   useEffect(() => {
     let alive = true;
     async function loadCart() {
-      if (!user || user.role !== 'customer') { if (alive) setCartCount(0); return; }
+      if (!user) {
+        try {
+          if (alive) setCartCount(readGuestCart().reduce((sum: number, item: any) => sum + item.quantity, 0));
+        } catch {
+          if (alive) setCartCount(0);
+        }
+        return;
+      }
+      if (user.role !== 'customer') { if (alive) setCartCount(0); return; }
       try {
         const res = await api('/cart');
         const n = (res.cart?.items || []).reduce((a: number, i: any) => a + (i.quantity || 0), 0);
@@ -59,13 +69,14 @@ export function Header() {
     }
     loadCart();
     const t = setInterval(loadCart, 15000);
-    return () => { alive = false; clearInterval(t); };
+    const unsubscribe = subscribeToGuestCart(loadCart);
+    return () => { alive = false; clearInterval(t); unsubscribe(); };
   }, [user, pathname]);
 
   const gate = (dest: string) => {
     setMega(null); setMenuOpen(false);
     if (loading) return;
-    router.push(user ? dest : `/login?next=${encodeURIComponent(dest)}`);
+    router.push(dest);
   };
   const gateClick = (dest: string) => (e: React.MouseEvent) => { e.preventDefault(); gate(dest); };
   const isAdminArea = pathname.startsWith('/admin');
@@ -76,11 +87,9 @@ export function Header() {
         <div className="wrap" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           {links.announcement.text && <span>✦ &nbsp;{links.announcement.text}</span>}
           {links.announcement.secondary && <span className="ann-hide-sm">{links.announcement.secondary}</span>}
-          {links.whatsappUrl && (
-            <a href={links.whatsappUrl} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Icon name="phone" size={13} /> {links.announcement.chatLabel || 'Chat with us'}
-            </a>
-          )}
+          <a className="ann-chat" href={whatsappChatUrl(links.whatsappUrl)} target="_blank" rel="noreferrer">
+            <Icon name="phone" size={13} /> {links.announcement.chatLabel || 'Chat with us'}
+          </a>
         </div>
       </div>
 
@@ -91,29 +100,37 @@ export function Header() {
           </button>
 
           <Link className="logo" href="/" aria-label="ShishuVan home">
-            Shishu<span>Van</span><i className="logo-star">✦</i>
+            {logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={logoUrl} alt="" />
+            ) : (
+              <>Shishu<span>Van</span><i className="logo-star">✦</i></>
+            )}
           </Link>
 
           <nav className="main-nav" aria-label="Primary">
-            <Link href="/#growing" onMouseEnter={() => setMega(null)}>Our Story</Link>
-            <button className={`nav-trigger ${mega === 'shop' ? 'open' : ''}`} aria-expanded={mega === 'shop'}
+            <Link href="/#growing" aria-current={pathname === '/' ? 'page' : undefined} onMouseEnter={() => setMega(null)}>Our Story</Link>
+            <button type="button" className={`nav-trigger ${mega === 'shop' ? 'open' : ''}`}
+              aria-expanded={mega === 'shop'} aria-haspopup="true"
               onMouseEnter={() => setMega('shop')} onClick={() => setMega(mega === 'shop' ? null : 'shop')}>
-              Shop by Category <Icon name="chevron" size={15} />
+              Shop by Category <Icon name="chevron" size={15} className="nav-chevron" />
             </button>
-            <button className={`nav-trigger ${mega === 'age' ? 'open' : ''}`} aria-expanded={mega === 'age'}
+            <button type="button" className={`nav-trigger ${mega === 'age' ? 'open' : ''}`}
+              aria-expanded={mega === 'age'} aria-haspopup="true"
               onMouseEnter={() => setMega('age')} onClick={() => setMega(mega === 'age' ? null : 'age')}>
-              Shop by Age <Icon name="chevron" size={15} />
+              Shop by Age <Icon name="chevron" size={15} className="nav-chevron" />
             </button>
-            <button className={`nav-trigger ${mega === 'collections' ? 'open' : ''}`} aria-expanded={mega === 'collections'}
+            <button type="button" className={`nav-trigger ${mega === 'collections' ? 'open' : ''}`}
+              aria-expanded={mega === 'collections'} aria-haspopup="true"
               onMouseEnter={() => setMega('collections')} onClick={() => setMega(mega === 'collections' ? null : 'collections')}>
-              Collections <Icon name="chevron" size={15} />
+              Collections <Icon name="chevron" size={15} className="nav-chevron" />
             </button>
-            <a href="/shop" onClick={gateClick('/shop')} onMouseEnter={() => setMega(null)}>All Products</a>
+            <Link href="/shop" aria-current={pathname.startsWith('/shop') ? 'page' : undefined} onMouseEnter={() => setMega(null)}>All Products</Link>
           </nav>
 
           <div className="hactions">
-            <button className="iconbtn" aria-label="Search products" onClick={() => gate('/shop?focus=search')}><Icon name="search" size={20} /></button>
-            <button className="iconbtn" aria-label={`Shopping bag, ${cartCount} items`} onClick={() => gate('/cart')}>
+            <button className="iconbtn" aria-label="Search products" onClick={() => router.push('/shop?focus=search')}><Icon name="search" size={20} /></button>
+            <button className="iconbtn" aria-label={`Shopping bag, ${cartCount} items`} onClick={() => router.push('/cart')}>
               <Icon name="bag" size={20} />
               <span className="badge-count" hidden={cartCount === 0}>{cartCount}</span>
             </button>
@@ -122,10 +139,11 @@ export function Header() {
             )}
             {user ? (
               <div className="account-wrap">
-                <button className="account-btn" aria-expanded={accountOpen} onClick={() => setAccountOpen(v => !v)}>
+                <button type="button" className="account-btn" aria-expanded={accountOpen} aria-haspopup="true"
+                  onClick={() => setAccountOpen(v => !v)}>
                   <span className="avatar-sm">{user.name.charAt(0).toUpperCase()}</span>
                   <span className="account-name">{user.name.split(' ')[0]}</span>
-                  <Icon name="chevron" size={14} />
+                  <Icon name="chevron" size={14} className="nav-chevron" />
                 </button>
                 {accountOpen && (
                   <div className="account-menu">
@@ -153,7 +171,12 @@ export function Header() {
                     <div className="mega-links">
                       {categories.length ? categories.map((c: any) => (
                         <a key={c._id} href={`/shop?category=${encodeURIComponent(c.slug)}`} onClick={gateClick(`/shop?category=${encodeURIComponent(c.slug)}`)}>
-                          <span className="mega-link-icon"><Icon name="layers" size={17} /></span>
+                          <span className={`mega-link-icon ${c.image ? 'has-image' : ''}`}>
+                            {c.image ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={c.image} alt="" loading="lazy" />
+                            ) : <Icon name="layers" size={17} />}
+                          </span>
                           <span><strong>{c.name}</strong><small>{c.description || 'Explore essentials'}</small></span>
                           <Icon name="arrow" size={16} className="mega-arrow" />
                         </a>
@@ -234,10 +257,16 @@ export function Header() {
         <div className={`mmenu ${menuOpen ? 'open' : ''}`} id="mmenu">
           <div className="wrap" style={{ paddingTop: 8, paddingBottom: 22 }}>
             <p className="eyebrow" style={{ marginBottom: 12 }}>Explore</p>
-            <a href="/shop" onClick={gateClick('/shop')}><Icon name="grid" size={17} /> All Products</a>
-            <Link href="/#growing">Our Story</Link>
+            <a href="/shop" aria-current={pathname.startsWith('/shop') ? 'page' : undefined} onClick={gateClick('/shop')}><Icon name="grid" size={17} /> All Products</a>
+            <Link href="/#growing" aria-current={pathname === '/' ? 'page' : undefined}>Our Story</Link>
             {categories.map((c: any) => (
-              <a key={c._id} href={`/shop?category=${encodeURIComponent(c.slug)}`} onClick={gateClick(`/shop?category=${encodeURIComponent(c.slug)}`)}>{c.name}</a>
+              <a key={c._id} className="mmenu-category" href={`/shop?category=${encodeURIComponent(c.slug)}`} onClick={gateClick(`/shop?category=${encodeURIComponent(c.slug)}`)}>
+                {c.image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={c.image} alt="" loading="lazy" />
+                ) : <Icon name="layers" size={17} />}
+                {c.name}
+              </a>
             ))}
             <p className="eyebrow" style={{ margin: '20px 0 10px' }}>Shop by age</p>
             <div className="mmenu-chips">
@@ -249,7 +278,7 @@ export function Header() {
               {user ? (
                 <>
                   <Link className="btn btn-primary" href={user.role === 'admin' ? '/admin' : '/account'}>{user.role === 'admin' ? 'Admin dashboard' : 'My account'}</Link>
-                  <button className="btn btn-outline" onClick={() => { setMenuOpen(false); logout(); }}>Log out</button>
+                  <button type="button" className="btn btn-outline" onClick={() => { setMenuOpen(false); logout(); }}>Log out</button>
                 </>
               ) : (
                 <>
@@ -258,55 +287,133 @@ export function Header() {
                 </>
               )}
             </div>
+            <div className="mmenu-contact">
+              <a className="ann-chat" href={whatsappChatUrl(links.whatsappUrl)} target="_blank" rel="noreferrer">
+                <Icon name="phone" size={14} /> {links.announcement.chatLabel || 'Chat with us'}
+              </a>
+              <a href={`mailto:${BUSINESS_EMAIL}`}><Icon name="mail" size={14} /> {BUSINESS_EMAIL}</a>
+            </div>
           </div>
         </div>
       </header>
 
       <style jsx>{`
+        /* Shared navbar tokens — one type scale, rhythm, radius and state model
+           across links, dropdown triggers, icons, menus and action buttons. */
+        .site-header, .announcement-bar {
+          --nav-size: .9rem;
+          --nav-weight: 600;
+          --nav-line: 1.2;
+          --nav-pad-y: 10px;
+          --nav-pad-x: 14px;
+          --nav-radius: 999px;
+          --nav-menu-radius: 14px;
+          --nav-control: 42px;
+          --nav-gap: 5px;
+          --nav-hover-bg: rgb(var(--brand-100));
+          --nav-active-bg: rgb(var(--brand-100));
+          --nav-hover-fg: rgb(var(--brand-700));
+          --nav-muted: var(--ink2);
+          --nav-border: var(--line);
+          --nav-t: background .2s ease, color .2s ease, border-color .2s ease,
+                   transform .2s ease, box-shadow .2s ease;
+        }
         .announcement-bar { background: var(--ink); color: #fff; font-size: .78rem; font-weight: 500; padding: 8px 0; letter-spacing: .01em; }
-        .announcement-bar a:hover { color: var(--accent); }
+        .ann-chat {
+          display: inline-flex; align-items: center; gap: 6px;
+          padding: 3px 10px; border-radius: var(--nav-radius);
+          font-size: .78rem; font-weight: 600; line-height: 1.4; color: #fff;
+          transition: var(--nav-t);
+        }
+        .ann-chat:hover { background: rgb(255 255 255 / .14); color: var(--accent); }
+        .ann-chat:active { transform: scale(.97); }
+        .ann-chat:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
         .site-header { position: sticky; top: 0; z-index: 90; background: rgb(255 255 255 / .96); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
-        .hbar { height: var(--header-h); display: flex; align-items: center; gap: 16px; }
-        .logo { font-weight: 700; font-size: 1.6rem; letter-spacing: -.055em; color: var(--ink); white-space: nowrap; display: inline-flex; align-items: baseline; }
+        .site-header :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+        .hbar { height: var(--header-h); display: flex; align-items: center; gap: clamp(8px, 2vw, 16px); }
+        .logo { font-weight: 700; font-size: 1.6rem; letter-spacing: -.055em; color: var(--ink); white-space: nowrap; display: inline-flex; align-items: baseline; flex: none; }
         .logo span { color: var(--primary); }
         .logo-star { color: var(--blush-300); font-size: .8rem; margin-left: 3px; font-style: normal; }
-        .main-nav { display: flex; align-items: center; gap: 4px; margin-left: 20px; }
+        .logo img { display: block; width: auto; max-width: 180px; height: auto; max-height: 42px; object-fit: contain; }
+
+        .main-nav { display: flex; align-items: center; gap: 4px; margin-left: 20px; min-width: 0; }
         .main-nav a, .nav-trigger {
-          display: inline-flex; align-items: center; gap: 5px; padding: 10px 14px;
-          border-radius: 999px; font-size: .9rem; font-weight: 600; color: var(--ink);
-          background: transparent; border: 0; transition: background .2s, color .2s;
+          display: inline-flex; align-items: center; justify-content: center; gap: var(--nav-gap);
+          padding: var(--nav-pad-y) var(--nav-pad-x); min-height: var(--nav-control);
+          border-radius: var(--nav-radius);
+          font-family: var(--font-sans); font-size: var(--nav-size); font-weight: var(--nav-weight);
+          line-height: var(--nav-line); white-space: nowrap;
+          color: var(--ink); background: transparent; border: 1px solid transparent;
+          transition: var(--nav-t);
         }
-        .main-nav a:hover, .nav-trigger:hover, .nav-trigger.open { background: rgb(var(--brand-100)); color: rgb(var(--brand-700)); }
-        .hactions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-        .iconbtn { width: 42px; height: 42px; border: 0; background: transparent; border-radius: 50%; display: grid; place-items: center; color: var(--ink); position: relative; transition: background .2s, color .2s; }
-        .iconbtn:hover { background: rgb(var(--brand-100)); color: rgb(var(--brand-700)); }
+        .main-nav a:hover, .nav-trigger:hover, .nav-trigger.open, .main-nav a[aria-current="page"] {
+          background: var(--nav-hover-bg); color: var(--nav-hover-fg);
+        }
+        .main-nav a:active, .nav-trigger:active { transform: scale(.97); }
+        .nav-chevron { flex: none; transition: transform .2s ease; }
+        .nav-trigger.open .nav-chevron, .account-btn[aria-expanded="true"] .nav-chevron { transform: rotate(180deg); }
+
+        .hactions { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+        .iconbtn {
+          width: var(--nav-control); height: var(--nav-control);
+          border: 1px solid transparent; background: transparent; border-radius: var(--nav-radius);
+          display: grid; place-items: center; color: var(--ink); position: relative;
+          transition: var(--nav-t);
+        }
+        .iconbtn:hover { background: var(--nav-hover-bg); color: var(--nav-hover-fg); }
+        .iconbtn:active { transform: scale(.94); }
         .badge-count { position: absolute; top: 1px; right: -1px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 99px; background: var(--primary); color: #fff; font-size: .66rem; font-weight: 700; display: grid; place-items: center; border: 2px solid #fff; }
         .badge-count[hidden] { display: none; }
-        .avatar-sm { width: 30px; height: 30px; border-radius: 50%; background: rgb(var(--blush-200)); color: var(--ink); display: grid; place-items: center; font-weight: 700; font-size: .82rem; }
+        .avatar-sm { width: 30px; height: 30px; border-radius: 50%; background: rgb(var(--blush-200)); color: var(--ink); display: grid; place-items: center; font-weight: 700; font-size: .82rem; flex: none; }
         .account-wrap { position: relative; }
-        .account-btn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 12px 5px 5px; min-height: 42px; font-size: .86rem; font-weight: 600; color: var(--ink); }
-        .account-btn:hover { border-color: rgb(var(--brand-300)); }
-        .account-menu { position: absolute; right: 0; top: calc(100% + 10px); width: 232px; background: #fff; border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 20px 46px rgb(41 35 59 / .16); padding: 8px; z-index: 120; display: flex; flex-direction: column; }
+        .account-btn {
+          display: inline-flex; align-items: center; gap: 8px;
+          border: 1px solid var(--nav-border); background: #fff; border-radius: var(--nav-radius);
+          padding: 5px 12px 5px 5px; min-height: var(--nav-control);
+          font-family: var(--font-sans); font-size: .86rem; font-weight: var(--nav-weight);
+          line-height: var(--nav-line); color: var(--ink); transition: var(--nav-t);
+        }
+        .account-btn:hover, .account-btn[aria-expanded="true"] { border-color: rgb(var(--brand-300)); background: rgb(var(--brand-50)); color: var(--nav-hover-fg); }
+        .account-btn:active { transform: scale(.97); }
+        .signin-btn, .admin-pill {
+          min-height: var(--nav-control); padding: 8px 18px; border-radius: var(--nav-radius);
+          font-size: .86rem; font-weight: var(--nav-weight); transition: var(--nav-t);
+        }
+        .signin-btn:active, .admin-pill:active { transform: scale(.97); }
+
+        /* Dropdowns: one surface, radius, spacing, hover/active/focus treatment. */
+        .account-menu, .mega { background: #fff; border: 1px solid var(--line); box-shadow: 0 20px 46px rgb(41 35 59 / .14); }
+        .account-menu { position: absolute; right: 0; top: calc(100% + 10px); width: 232px; max-width: calc(100vw - 32px); border-radius: 18px; padding: 8px; z-index: 120; display: flex; flex-direction: column; }
         .account-menu-head { padding: 10px 12px 12px; border-bottom: 1px solid var(--line); margin-bottom: 6px; display: flex; flex-direction: column; }
         .account-menu-head strong { font-size: .9rem; }
-        .account-menu-head span { font-size: .75rem; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; }
-        .account-menu a, .account-menu button { display: flex; align-items: center; gap: 9px; text-align: left; padding: 10px 12px; border-radius: 11px; font-size: .88rem; font-weight: 500; color: var(--ink); border: 0; background: transparent; min-height: 40px; }
-        .account-menu a:hover, .account-menu button:hover { background: rgb(var(--brand-50)); color: rgb(var(--brand-700)); }
-        .mega { position: absolute; left: 0; right: 0; top: 100%; background: #fff; border-bottom: 1px solid var(--line); box-shadow: 0 24px 50px rgb(41 35 59 / .1); padding: 26px 0 30px; animation: mega-in .2s ease; }
+        .account-menu-head span { font-size: .75rem; color: var(--nav-muted); overflow: hidden; text-overflow: ellipsis; }
+        .account-menu a, .account-menu button {
+          display: flex; align-items: center; gap: 9px; text-align: left;
+          padding: 10px 12px; border-radius: var(--nav-menu-radius);
+          font-size: .88rem; font-weight: 500; color: var(--ink);
+          border: 0; background: transparent; min-height: 40px; transition: var(--nav-t);
+        }
+        .account-menu a:hover, .account-menu button:hover, .account-menu a:active, .account-menu button:active { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); }
+        .mega { position: absolute; left: 0; right: 0; top: 100%; border-inline: 0; border-top: 0; box-shadow: 0 24px 50px rgb(41 35 59 / .1); padding: 26px 0 30px; animation: mega-in .2s ease; }
         @keyframes mega-in { from { opacity: 0; transform: translateY(-6px); } }
         .mega-grid { display: grid; grid-template-columns: 1.35fr .65fr 1fr; gap: 34px; }
         .mega-links { margin-top: 16px; display: grid; gap: 4px; }
-        .mega-links a { display: flex; align-items: center; gap: 13px; padding: 10px 12px; border-radius: 14px; transition: background .2s; }
-        .mega-links a:hover { background: rgb(var(--brand-50)); }
+        .mega-links a { display: flex; align-items: center; gap: 13px; padding: 10px 12px; border-radius: var(--nav-menu-radius); transition: var(--nav-t); }
+        .mega-links a:hover, .mega-links a:active { background: rgb(var(--brand-50)); }
         .mega-link-icon { width: 36px; height: 36px; border-radius: 11px; background: rgb(var(--brand-100)); color: rgb(var(--brand-700)); display: grid; place-items: center; flex: none; }
-        .mega-links strong { display: block; font-size: .9rem; font-weight: 600; }
-        .mega-links small { display: block; color: var(--ink2); font-size: .76rem; }
-        .mega-arrow { margin-left: auto; color: var(--ink3); }
-        .mega-quick { border-left: 1px solid var(--line); padding-left: 26px; margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+        .mega-link-icon.has-image { overflow: hidden; }
+        .mega-link-icon img { width: 100%; height: 100%; object-fit: cover; }
+        .mega-links strong { display: block; font-size: .9rem; font-weight: var(--nav-weight); }
+        .mega-links small { display: block; color: var(--nav-muted); font-size: .76rem; }
+        .mega-arrow { margin-left: auto; color: var(--ink3); transition: transform .2s ease, color .2s ease; }
+        .mega-links a:hover .mega-arrow { transform: translateX(3px); color: var(--nav-hover-fg); }
+        .mega-quick { border-left: 1px solid var(--line); padding-left: 26px; margin-top: 16px; display: flex; flex-direction: column; gap: 4px; }
         .mega-quick .eyebrow { margin-bottom: 8px; }
-        .mega-quick a { font-size: .9rem; font-weight: 500; color: var(--ink2); padding: 5px 0; }
-        .mega-quick a:hover { color: rgb(var(--brand-700)); }
+        .mega-quick a { font-size: .9rem; font-weight: 500; color: var(--nav-muted); padding: 8px 10px; border-radius: var(--nav-menu-radius); transition: var(--nav-t); }
+        .mega-quick a:hover, .mega-quick a:active { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); }
         .mega-promo { border-radius: 20px; overflow: hidden; position: relative; min-height: 232px; cursor: pointer; background: rgb(var(--brand-100)); }
+        .mega-promo:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
         .mega-promo img { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; transition: transform .6s; }
         .mega-promo:hover img { transform: scale(1.06); }
         .mega-promo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 25%, rgb(41 35 59 / .85)); }
@@ -314,31 +421,66 @@ export function Header() {
         .mega-promo-body strong { font-size: 1.1rem; font-weight: 700; }
         .mega-promo-body > span:last-child { font-size: .82rem; opacity: .92; }
         .mega-age-grid { margin-top: 18px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-        .mega-age-grid a { display: flex; align-items: center; gap: 8px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 14px; font-size: .88rem; font-weight: 600; color: var(--ink); background: rgb(var(--brand-50) / .5); transition: all .2s; }
-        .mega-age-grid a:hover { border-color: var(--primary); background: #fff; color: rgb(var(--brand-700)); }
+        .mega-age-grid a { display: flex; align-items: center; gap: 8px; padding: 13px 15px; border: 1px solid var(--nav-border); border-radius: var(--nav-menu-radius); font-size: .88rem; font-weight: var(--nav-weight); color: var(--ink); background: rgb(var(--brand-50) / .5); transition: var(--nav-t); }
+        .mega-age-grid a:hover, .mega-age-grid a:active { border-color: var(--primary); background: #fff; color: var(--nav-hover-fg); }
         .mega-col-grid { margin-top: 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-        .mega-col-grid a { display: flex; flex-direction: column; gap: 4px; }
+        .mega-col-grid a { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: var(--nav-menu-radius); transition: var(--nav-t); }
+        .mega-col-grid a:hover, .mega-col-grid a:active { background: rgb(var(--brand-50)); }
         .mega-col-grid img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 14px; margin-bottom: 6px; transition: transform .4s; }
         .mega-col-grid a:hover img { transform: scale(1.04); }
-        .mega-col-grid strong { font-size: .9rem; }
+        .mega-col-grid strong { font-size: .9rem; font-weight: var(--nav-weight); }
         .mega-col-grid span { font-size: .78rem; color: rgb(var(--brand-700)); font-weight: 600; }
+
+        /* Mobile drawer uses the same type, rhythm and states as desktop nav. */
         .burger { display: none; }
-        .mmenu { display: none; border-top: 1px solid var(--line); background: #fff; max-height: 78vh; overflow-y: auto; }
-        .mmenu a, .mmenu button { display: flex; align-items: center; gap: 10px; padding: 11px 4px; font-size: .95rem; font-weight: 500; border-bottom: 1px solid rgb(var(--line-rgb) / .6); width: 100%; background: transparent; border-inline: 0; border-top: 0; text-align: left; color: var(--ink); }
+        .mmenu { display: none; border-top: 1px solid var(--line); background: #fff; max-height: calc(100dvh - var(--header-h) - 68px); overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); }
+        .mmenu a:not(.chip):not(.ann-chat):not(.btn), .mmenu button:not(.btn) {
+          display: flex; align-items: center; gap: 10px;
+          padding: 12px 14px; min-height: 46px; margin-bottom: 2px;
+          border-radius: var(--nav-menu-radius);
+          font-family: var(--font-sans); font-size: .95rem; font-weight: var(--nav-weight);
+          line-height: var(--nav-line); text-align: left;
+          color: var(--ink); background: transparent; border: 1px solid transparent;
+          transition: var(--nav-t);
+        }
+        .mmenu a:not(.chip):not(.ann-chat):not(.btn):hover,
+        .mmenu a:not(.chip):not(.ann-chat):not(.btn):active,
+        .mmenu button:not(.btn):hover { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); }
+        .mmenu a:not(.chip)[aria-current="page"] { color: var(--nav-hover-fg); background: var(--nav-active-bg); border-color: rgb(var(--brand-200)); }
+        .mmenu-category img { width: 32px; height: 32px; border-radius: 8px; object-fit: cover; flex: none; }
+        .mmenu-category svg { color: rgb(var(--brand-700)); flex: none; }
         .mmenu-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
         .mmenu-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
-        @media (max-width: 1080px) { .main-nav { gap: 0; margin-left: 8px; } .main-nav a, .nav-trigger { padding: 9px 10px; font-size: .86rem; } }
+        .mmenu-contact { display: flex; flex-direction: column; gap: 4px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+        .mmenu-contact a:not(.ann-chat) {
+          display: flex; align-items: center; gap: 10px;
+          padding: 10px 14px; border-radius: var(--nav-menu-radius);
+          font-size: .88rem; font-weight: 500; color: var(--nav-muted); transition: var(--nav-t);
+        }
+        .mmenu-contact a:not(.ann-chat):hover { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); }
+        .mmenu-contact .ann-chat {
+          align-self: flex-start; background: var(--ink); color: #fff;
+          font-size: .88rem; padding: 10px 16px;
+        }
+        .mmenu-contact .ann-chat:hover { background: rgb(var(--brand-800)); color: var(--accent); }
+        @media (max-width: 1080px) {
+          .site-header { --nav-pad-x: 10px; --nav-size: .86rem; }
+          .main-nav { gap: 0; margin-left: 8px; }
+        }
         @media (max-width: 920px) {
           .main-nav { display: none; } .burger { display: grid; } .mega { display: none; }
           .mmenu.open { display: block; } .ann-hide-sm { display: none; }
           .account-name, .admin-pill { display: none; }
         }
+        @media (max-width: 560px) {
+          .announcement-bar .wrap { justify-content: center; text-align: center; row-gap: 4px; }
+        }
         @media (max-width: 480px) {
-          .signin-btn { padding: 8px 14px; }
-          .logo { font-size: 1.42rem; }
-          .hactions { gap: 2px; }
-          .iconbtn { width: 38px; height: 38px; }
-          .account-btn { padding: 4px 8px 4px 4px; min-height: 38px; gap: 4px; }
+          .signin-btn { padding: 7px 12px; font-size: .82rem; }
+          .logo { font-size: 1.32rem; }
+          .hactions { gap: 0; }
+          .site-header { --nav-control: 36px; }
+          .account-btn { padding: 4px 6px 4px 4px; gap: 4px; }
         }
       `}</style>
     </>

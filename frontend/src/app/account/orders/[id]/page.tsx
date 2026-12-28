@@ -83,7 +83,8 @@ function OrderDetailInner() {
                 <div><span className="muted">Payment</span><StatusBadge value={order.paymentStatus} /></div>
                 <div><span className="muted">Fulfilment</span><StatusBadge value={order.fulfillmentStatus} /></div>
               </div>
-              {payment?.status === 'pending' && <p className="notice notice--warning" style={{ marginTop: 14, fontSize: '.82rem' }}>Online payment is not yet available (Cashfree pending KYC approval). No live transaction was initiated.</p>}
+              {payment?.status === 'pending' && <p className="notice notice--warning" style={{ marginTop: 14, fontSize: '.82rem' }}>Your payment is still awaiting confirmation. No amount has been confirmed yet.</p>}
+              {payment?.status === 'paid' && <p className="notice notice--success" style={{ marginTop: 14, fontSize: '.82rem' }}>Payment verified and confirmed. Your order is being prepared.</p>}
             </div>
 
             <div className="card panel-pad">

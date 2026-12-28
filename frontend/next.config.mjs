@@ -8,6 +8,8 @@ const backendOrigin = validateBackendOrigin(
 );
 
 const nextConfig = {
+  // Allows isolated E2E production builds without clobbering a running dev server's .next cache.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   async rewrites() {
     return [
       { source: '/api/:path*', destination: `${backendOrigin}/api/:path*` },

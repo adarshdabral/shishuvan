@@ -8,12 +8,25 @@ import { Product } from '../models/Product.js';
 import { ProductVariant } from '../models/ProductVariant.js';
 import { InventoryMovement } from '../models/InventoryMovement.js';
 import { Notification } from '../models/Notification.js';
+import { ActivityLog } from '../models/ActivityLog.js';
 import { Coupon, CouponRedemption } from '../models/Coupon.js';
 import { HttpError } from '../utils/httpError.js';
+import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 import { getActiveAutomaticDiscountForItem, validateCoupon } from '../services/discountService.js';
 import { getStoreSettings, resolveExtras } from '../services/settingsService.js';
 import { roundMoney, computeShipping } from '../utils/pricing.js';
 import { env } from '../config/env.js';
+import {
+  createProviderOrder,
+  fetchProviderPayment,
+  getPublicKeyId,
+  isRazorpayConfigured,
+  isRazorpayTestMode,
+  paymentMatchesOrder,
+  rupeesToPaise,
+  verifyPaymentSignature,
+  verifyWebhookSignature,
+} from '../services/razorpayService.js';
 
 function makeOrderNumber() {
   const d = new Date();
@@ -34,194 +47,403 @@ const addressSchema = z.object({
   country: z.string().min(2).default('India'),
 });
 
+function buildPaymentIntent(order, payment) {
+  return {
+    provider: 'razorpay',
+    keyId: getPublicKeyId(), // Public key ID only; secret keys never leave the server.
+    orderId: payment?.providerOrderId || '',
+    amount: rupeesToPaise(order.grandTotal),
+    currency: order.currency || 'INR',
+    status: payment?.status || 'pending',
+    testMode: isRazorpayTestMode(),
+    message: 'Complete your payment to confirm your order.',
+  };
+}
+
+/** Creates the provider order + payment record after the DB order is committed.
+ *  External network calls never run inside a MongoDB transaction. */
+async function createPaymentForOrder(order, userId) {
+  const providerOrder = await createProviderOrder({
+    amountInr: order.grandTotal,
+    currency: order.currency || 'INR',
+    receipt: order.orderNumber,
+    notes: { orderId: String(order._id), orderNumber: order.orderNumber },
+  });
+  const rawResponse = {
+    providerOrderId: providerOrder.id,
+    amount: providerOrder.amount,
+    currency: providerOrder.currency,
+    simulated: Boolean(providerOrder.simulated),
+  };
+  // Update the placeholder payment created with the order instead of adding a
+  // second record, so every order has exactly one active payment intent.
+  const payment = await Payment.findOneAndUpdate(
+    { order: order._id, providerOrderId: '', status: 'pending' },
+    {
+      $set: {
+        providerOrderId: providerOrder.id,
+        amount: order.grandTotal,
+        currency: order.currency || 'INR',
+        idempotencyKey: `order:${order._id}`,
+        rawResponse,
+      },
+    },
+    { new: true, sort: { _id: -1 } },
+  ) || await Payment.create({
+    order: order._id,
+    user: userId,
+    provider: 'razorpay',
+    providerOrderId: providerOrder.id,
+    amount: order.grandTotal,
+    currency: order.currency || 'INR',
+    status: 'pending',
+    idempotencyKey: `order:${order._id}`,
+    rawResponse,
+  });
+  order.providerOrderId = providerOrder.id;
+  order.paymentNote = 'Awaiting payment confirmation';
+  await order.save();
+  return payment;
+}
+
+/** Releases stock and coupon usage held by an unpaid order. */
+async function releaseOrderReservation(order, actorId, session) {
+  if ((order.inventoryStatus || 'reserved') !== 'reserved') return;
+  for (const item of order.items) {
+    const updated = await ProductVariant.findOneAndUpdate(
+      { _id: item.variant },
+      { $inc: { stock: item.quantity } },
+      { new: true, session }
+    );
+    if (!updated) throw new HttpError(409, `Could not release stock for ${item.sku}`);
+    await InventoryMovement.create([{
+      product: item.product, variant: item.variant, sku: item.sku,
+      previousQuantity: updated.stock - item.quantity, newQuantity: updated.stock,
+      delta: item.quantity,
+      reason: `Stock released after payment did not complete (${order.orderNumber})`,
+      type: 'order_release', actor: actorId || undefined, order: order._id,
+    }], session ? { session } : {});
+  }
+  if (order.couponCode) {
+    const coupon = await Coupon.findOne({ code: order.couponCode }).session(session);
+    if (coupon) {
+      await Coupon.updateOne(
+        { _id: coupon._id, usedCount: { $gt: 0 } },
+        { $inc: { usedCount: -1 } },
+        { session }
+      );
+    }
+    await CouponRedemption.deleteOne({ order: order._id }, session ? { session } : {});
+  }
+  order.inventoryStatus = 'released';
+}
+
+/** Re-reserves stock and coupon usage when a failed order is retried. */
+async function reserveOrderStock(order, userId, session) {
+  for (const item of order.items) {
+    const updated = await ProductVariant.findOneAndUpdate(
+      { _id: item.variant, stock: { $gte: item.quantity } },
+      { $inc: { stock: -item.quantity } },
+      { new: true, session }
+    );
+    if (!updated) throw new HttpError(409, `Stock changed for ${item.name} (${item.ageGroupLabel}). Please review available stock.`);
+    await InventoryMovement.create([{
+      product: item.product, variant: item.variant, sku: item.sku,
+      previousQuantity: updated.stock + item.quantity, newQuantity: updated.stock,
+      delta: -item.quantity,
+      reason: `Stock reserved for payment retry (${order.orderNumber})`,
+      type: 'order_reserve', actor: userId, order: order._id,
+    }], session ? { session } : {});
+  }
+  if (order.couponCode) {
+    const coupon = await Coupon.findOne({ code: order.couponCode }).session(session);
+    if (coupon) {
+      const claimed = await Coupon.updateOne(
+        { _id: coupon._id, $or: [{ usageLimit: null }, { usedCount: { $lt: coupon.usageLimit } }] },
+        { $inc: { usedCount: 1 } },
+        { session }
+      );
+      if (!claimed.modifiedCount) throw new HttpError(409, 'This coupon has reached its usage limit. Please place a new order.');
+      await CouponRedemption.create([{
+        coupon: coupon._id, user: userId, order: order._id, discountAmount: order.couponDiscount,
+      }], { session });
+    }
+  }
+  order.inventoryStatus = 'reserved';
+}
+
+/** Idempotent payment confirmation shared by signature verification and webhooks. */
+async function confirmOrderPayment(order, payment, { paymentId, rawResponse }, actorId) {
+  if (order.paymentStatus === 'paid') return { order, payment, alreadyApplied: true };
+  if (order.fulfillmentStatus === 'cancelled') throw new HttpError(409, 'This order was cancelled and cannot be confirmed');
+
+  const updatedPayment = await Payment.findOneAndUpdate(
+    { _id: payment._id, status: { $ne: 'paid' } },
+    { $set: { status: 'paid', providerPaymentId: paymentId, verifiedAt: new Date(), rawResponse } },
+    { new: true }
+  );
+  const updatedOrder = await Order.findOneAndUpdate(
+    { _id: order._id, paymentStatus: 'pending' },
+    {
+      $set: { paymentStatus: 'paid', fulfillmentStatus: 'confirmed', paymentNote: 'Payment confirmed' },
+      $push: { statusHistory: { status: 'confirmed', note: 'Payment verified and confirmed.', actor: actorId || undefined, at: new Date() } },
+    },
+    { new: true }
+  );
+  if (!updatedOrder) return { order: await Order.findById(order._id), payment: updatedPayment || payment, alreadyApplied: true };
+
+  await Notification.create({
+    type: 'order_update',
+    title: `Payment confirmed for ${updatedOrder.orderNumber}`,
+    message: `Your payment for ${updatedOrder.orderNumber} has been confirmed and your order is now being prepared.`,
+    link: `/account/orders/${updatedOrder._id}`,
+    meta: { orderId: updatedOrder._id, orderNumber: updatedOrder.orderNumber },
+  });
+  return { order: updatedOrder, payment: updatedPayment || payment, alreadyApplied: false };
+}
+
+/** Idempotent failure handling: releases held stock/coupon and cancels the order. */
+async function failOrderPayment(order, payment, reason, actorId) {
+  if (order.paymentStatus !== 'pending') return { order, payment, alreadyApplied: true };
+  const safeNote = typeof reason === 'string' && reason.trim()
+    ? 'Payment could not be completed.'
+    : 'Payment could not be completed.';
+  await withOptionalTransaction(async (session) => {
+    const o = await Order.findById(order._id).session(session);
+    if (!o || o.paymentStatus !== 'pending') return;
+    await releaseOrderReservation(o, actorId, session);
+    o.paymentStatus = 'failed';
+    o.fulfillmentStatus = 'cancelled';
+    o.cancelledAt = new Date();
+    o.paymentNote = safeNote;
+    o.statusHistory.push({ status: 'cancelled', note: safeNote, actor: actorId || undefined, at: new Date() });
+    await o.save({ session });
+    await Payment.findOneAndUpdate(
+      { _id: payment?._id },
+      { $set: { status: 'failed', rawResponse: { note: safeNote, at: new Date().toISOString() } } },
+      { session }
+    );
+  });
+  await ActivityLog.create({
+    actor: actorId, action: 'payment_failed', entityType: 'Order', entityId: order._id.toString(),
+    summary: `Payment failed for order ${order.orderNumber}. Stock released.`,
+  });
+  const fresh = await Order.findById(order._id);
+  return { order: fresh, payment: await Payment.findById(payment?._id), alreadyApplied: false };
+}
+
+function ensurePaymentConfigured() {
+  if (!isRazorpayConfigured()) {
+    throw new HttpError(503, 'Online payment is temporarily unavailable. Please try again later.');
+  }
+}
+
 export async function checkout(req, res) {
   const schema = z.object({
     shippingAddress: addressSchema,
     couponCode: z.string().optional().nullable(),
     saveAddress: z.boolean().optional().default(false),
-    paymentMethod: z.string().optional().default('cashfree'),
+    idempotencyKey: z.string().trim().min(8).max(128).optional(),
   });
   const body = schema.parse(req.body);
-  // Orders are created with a pending payment record. No live charge is made
-  // until Cashfree is enabled and a signed server-side flow is in place.
+  ensurePaymentConfigured();
+
+  // Same idempotency key returns the existing order + active payment intent,
+  // never a second order or a second reserved stock/coupon slot.
+  if (body.idempotencyKey) {
+    const existing = await Order.findOne({ user: req.user._id, idempotencyKey: body.idempotencyKey });
+    if (existing) {
+      let payment = await Payment.findOne({ order: existing._id }).sort({ _id: -1 });
+      if (existing.paymentStatus === 'pending' && (!payment || !payment.providerOrderId)) {
+        payment = await createPaymentForOrder(existing, req.user._id);
+      }
+      return res.status(200).json({ success: true, order: existing, payment: buildPaymentIntent(existing, payment), idempotent: true });
+    }
+  }
 
   const cart = await Cart.findOne({ user: req.user._id });
   if (!cart || cart.items.length === 0) throw new HttpError(400, 'Your cart is empty');
 
-  // We do stock checks + order creation. Use a transaction when available.
   let order;
   const place = async (sessionArg) => {
     const session = sessionArg || undefined;
-      // Revalidate items
-      const orderItems = [];
-      let subtotal = 0;
-      let discountTotal = 0;
+    const orderItems = [];
+    let subtotal = 0;
+    let discountTotal = 0;
 
-      for (const item of cart.items) {
-        const product = await Product.findById(item.product).session(session);
-        const variant = await ProductVariant.findById(item.variant).session(session);
-        if (!product || !product.isActive) throw new HttpError(400, `Product "${item.nameSnapshot || 'item'}" is no longer available`);
-        if (!variant || !variant.isActive) throw new HttpError(400, `Selected variant for "${product.name}" is no longer available`);
-        if (String(variant.product) !== String(product._id)) throw new HttpError(400, 'Cart contains an invalid product variant');
-        if (variant.stock < item.quantity) throw new HttpError(400, `Insufficient stock for ${product.name} (${variant.ageGroupLabel}). Only ${variant.stock} left.`);
+    for (const item of cart.items) {
+      const product = await Product.findById(item.product).session(session);
+      const variant = await ProductVariant.findById(item.variant).session(session);
+      if (!product || !product.isActive) throw new HttpError(400, `Product "${item.nameSnapshot || 'item'}" is no longer available`);
+      if (!variant || !variant.isActive) throw new HttpError(400, `Selected variant for "${product.name}" is no longer available`);
+      if (String(variant.product) !== String(product._id)) throw new HttpError(400, 'Cart contains an invalid product variant');
+      if (variant.stock < item.quantity) throw new HttpError(400, `Insufficient stock for ${product.name} (${variant.ageGroupLabel}). Only ${variant.stock} left.`);
 
-        const pricing = await getActiveAutomaticDiscountForItem({ product, variant });
-        const unitPrice = pricing.unitPrice;
-        const lineTotal = roundMoney(unitPrice * item.quantity);
-        subtotal = roundMoney(subtotal + lineTotal);
-        discountTotal = roundMoney(discountTotal + (pricing.basePrice - unitPrice) * item.quantity);
+      const pricing = await getActiveAutomaticDiscountForItem({ product, variant });
+      const unitPrice = pricing.unitPrice;
+      const lineTotal = roundMoney(unitPrice * item.quantity);
+      subtotal = roundMoney(subtotal + lineTotal);
+      discountTotal = roundMoney(discountTotal + (pricing.basePrice - unitPrice) * item.quantity);
 
-        orderItems.push({
-          product: product._id,
-          category: product.category?._id || product.category,
-          variant: variant._id,
-          name: product.name,
-          sku: variant.sku,
-          ageGroupLabel: variant.ageGroupLabel,
-          image: variant.images?.[0]?.url || product.images?.[0]?.url || '',
-          quantity: item.quantity,
-          unitPrice,
-          lineTotal,
-        });
-      }
+      orderItems.push({
+        product: product._id,
+        category: product.category?._id || product.category,
+        variant: variant._id,
+        name: product.name,
+        sku: variant.sku,
+        ageGroupLabel: variant.ageGroupLabel,
+        attributes: variant.attributes || [],
+        image: variant.images?.[0]?.url || product.images?.[0]?.url || '',
+        quantity: item.quantity,
+        unitPrice,
+        lineTotal,
+      });
+    }
 
-      // Coupon. Claim the usage slot atomically so concurrent checkouts cannot
-      // exceed a global usage limit.
-      let couponCode = body.couponCode || cart.couponCode || null;
-      let couponDiscount = 0;
-      let couponDoc = null;
-      if (couponCode) {
-        const v = await validateCoupon({
-          code: couponCode,
-          userId: req.user._id,
-          items: orderItems.map(i => ({ product: { _id: i.product, category: i.category } })),
-          subtotal,
-        });
-        couponDoc = v.coupon;
-        couponDiscount = v.discount;
-        couponCode = v.coupon.code;
-        const claimed = await Coupon.updateOne(
-          {
-            _id: couponDoc._id,
-            $or: [{ usageLimit: null }, { usedCount: { $lt: couponDoc.usageLimit } }],
-          },
-          { $inc: { usedCount: 1 } },
-          { session }
-        );
-        if (!claimed.modifiedCount) {
-          throw new HttpError(409, 'This coupon has just reached its usage limit. Please review your cart and try again.');
-        }
-      }
-
-      // Extras are re-resolved from current admin settings; client values are never trusted.
-      const settings = await getStoreSettings();
-      const extras = resolveExtras(cart, settings);
-      const shippingCharge = computeShipping(subtotal);
-      const grandTotal = roundMoney(Math.max(0, subtotal - couponDiscount + shippingCharge + extras.giftWrapCharge + extras.customMessageCharge));
-
-      // Reserve stock atomically (decrement). Record movement.
-      const orderId = new mongoose.Types.ObjectId();
-      for (const item of orderItems) {
-        const updated = await ProductVariant.findOneAndUpdate(
-          { _id: item.variant, stock: { $gte: item.quantity } },
-          { $inc: { stock: -item.quantity } },
-          { new: true, session }
-        );
-        if (!updated) throw new HttpError(409, `Stock changed for ${item.name} (${item.ageGroupLabel}). Please review your cart.`);
-        await InventoryMovement.create([{
-          product: item.product,
-          variant: item.variant,
-          sku: item.sku,
-          previousQuantity: updated.stock + item.quantity,
-          newQuantity: updated.stock,
-          delta: -item.quantity,
-          reason: 'Stock reserved for order placement (pending payment)',
-          type: 'order_reserve',
-          actor: req.user._id,
-          order: orderId,
-          note: 'Auto-reserved at checkout',
-        }], { session });
-      }
-
-      const orderNumber = makeOrderNumber();
-      const paymentNote = env.cashfreeEnabled
-        ? 'Cashfree payment session can be created.'
-        : 'Online payment is not yet available. Cashfree integration is pending KYC/merchant approval. No live transaction was initiated.';
-
-      const [created] = await Order.create([{
-        _id: orderId,
-        orderNumber,
-        user: req.user._id,
-        items: orderItems,
-        shippingAddress: body.shippingAddress,
+    // Coupon. Claim the usage slot atomically so concurrent checkouts cannot
+    // exceed a global usage limit.
+    let couponCode = body.couponCode || cart.couponCode || null;
+    let couponDiscount = 0;
+    let couponDoc = null;
+    if (couponCode) {
+      const v = await validateCoupon({
+        code: couponCode,
+        userId: req.user._id,
+        items: orderItems.map(i => ({ product: { _id: i.product, category: i.category } })),
         subtotal,
-        discountTotal,
-        couponCode,
-        couponDiscount,
-        shippingCharge,
-        giftWrap: extras.giftWrap,
-        giftWrapCharge: extras.giftWrapCharge,
-        customMessage: extras.customMessage,
-        customMessageCharge: extras.customMessageCharge,
-        taxTotal: 0,
-        grandTotal,
-        currency: 'INR',
-        paymentStatus: 'pending',
-        fulfillmentStatus: 'pending_payment',
-        inventoryStatus: 'reserved',
-        statusHistory: [{ status: 'pending_payment', note: 'Order placed. Awaiting payment enablement/confirmation.', actor: req.user._id, at: new Date() }],
-        paymentMethod: 'cashfree',
-        paymentProvider: 'cashfree',
-        paymentNote,
-        placedAt: new Date(),
-      }], { session });
-      order = created;
-
-      await Payment.create([{
-        order: order._id,
-        user: req.user._id,
-        provider: 'cashfree',
-        amount: grandTotal,
-        currency: 'INR',
-        status: 'pending',
-        idempotencyKey: `order:${order._id}`,
-        rawResponse: { message: 'Cashfree live payments disabled pending KYC approval. No transaction initiated.' },
-      }], { session });
-
-      if (couponDoc) {
-        await CouponRedemption.create([{ coupon: couponDoc._id, user: req.user._id, order: order._id, discountAmount: couponDiscount }], { session });
-      }
-
-      // Clear cart (including optional extras)
-      cart.items = [];
-      cart.couponCode = null;
-      cart.giftWrap = false;
-      cart.customMessage = '';
-      await cart.save({ session });
-
-      // Update product totalSold counters? only on paid/confirmed in real life; but we reserved.
-      // We'll increment on confirmed/delivered admin action to avoid counting unpaid. Leave as is.
-
-  };
-
-  const session = await mongoose.startSession();
-  try {
-    try {
-      await session.withTransaction(async () => { await place(session); });
-    } catch (txErr) {
-      // Fallback for standalone MongoDB (no replica set) in development.
-      const msg = String(txErr?.message || '');
-      const txUnsupported = msg.includes('Transaction numbers are only allowed') || msg.includes('replica set') || txErr?.code === 20;
-      // Never silently downgrade to a non-transactional write in production:
-      // it could double-reserve stock or double-count coupon usage.
-      if (txUnsupported && env.nodeEnv !== 'production') {
-        await place(null);
-      } else {
-        throw txErr;
+      });
+      couponDoc = v.coupon;
+      couponDiscount = v.discount;
+      couponCode = v.coupon.code;
+      const claimed = await Coupon.updateOne(
+        {
+          _id: couponDoc._id,
+          $or: [{ usageLimit: null }, { usedCount: { $lt: couponDoc.usageLimit } }],
+        },
+        { $inc: { usedCount: 1 } },
+        { session }
+      );
+      if (!claimed.modifiedCount) {
+        throw new HttpError(409, 'This coupon has just reached its usage limit. Please review your cart and try again.');
       }
     }
-  } finally {
-    session.endSession();
+
+    // Extras are re-resolved from current admin settings; client values are never trusted.
+    const settings = await getStoreSettings();
+    const extras = resolveExtras(cart, settings);
+    const shippingCharge = computeShipping(subtotal);
+    const grandTotal = roundMoney(Math.max(0, subtotal - couponDiscount + shippingCharge + extras.giftWrapCharge + extras.customMessageCharge));
+
+    // Reserve stock atomically (decrement). Record movement.
+    const orderId = new mongoose.Types.ObjectId();
+    for (const item of orderItems) {
+      const updated = await ProductVariant.findOneAndUpdate(
+        { _id: item.variant, stock: { $gte: item.quantity } },
+        { $inc: { stock: -item.quantity } },
+        { new: true, session }
+      );
+      if (!updated) throw new HttpError(409, `Stock changed for ${item.name} (${item.ageGroupLabel}). Please review your cart.`);
+      await InventoryMovement.create([{
+        product: item.product,
+        variant: item.variant,
+        sku: item.sku,
+        previousQuantity: updated.stock + item.quantity,
+        newQuantity: updated.stock,
+        delta: -item.quantity,
+        reason: 'Stock reserved for order placement (pending payment)',
+        type: 'order_reserve',
+        actor: req.user._id,
+        order: orderId,
+        note: 'Auto-reserved at checkout',
+      }], { session });
+    }
+
+    const orderNumber = makeOrderNumber();
+    const [created] = await Order.create([{
+      _id: orderId,
+      orderNumber,
+      user: req.user._id,
+      items: orderItems,
+      shippingAddress: body.shippingAddress,
+      subtotal,
+      discountTotal,
+      couponCode,
+      couponDiscount,
+      shippingCharge,
+      giftWrap: extras.giftWrap,
+      giftWrapCharge: extras.giftWrapCharge,
+      customMessage: extras.customMessage,
+      customMessageCharge: extras.customMessageCharge,
+      taxTotal: 0,
+      grandTotal,
+      currency: 'INR',
+      paymentStatus: 'pending',
+      fulfillmentStatus: 'pending_payment',
+      inventoryStatus: 'reserved',
+      statusHistory: [{ status: 'pending_payment', note: 'Order placed. Awaiting payment confirmation.', actor: req.user._id, at: new Date() }],
+      paymentMethod: 'razorpay',
+      paymentProvider: 'razorpay',
+      idempotencyKey: body.idempotencyKey || null,
+      paymentNote: 'Awaiting payment confirmation',
+      placedAt: new Date(),
+    }], { session });
+    order = created;
+
+    await Payment.create([{
+      order: order._id,
+      user: req.user._id,
+      provider: 'razorpay',
+      amount: grandTotal,
+      currency: 'INR',
+      status: 'pending',
+      idempotencyKey: `order:${order._id}`,
+      rawResponse: { message: 'Payment session pending creation.' },
+    }], { session });
+
+    if (couponDoc) {
+      await CouponRedemption.create([{ coupon: couponDoc._id, user: req.user._id, order: order._id, discountAmount: couponDiscount }], { session });
+    }
+
+    cart.items = [];
+    cart.couponCode = null;
+    cart.giftWrap = false;
+    cart.customMessage = '';
+    await cart.save({ session });
+  };
+
+  try {
+    try {
+      await withOptionalTransaction(place);
+    } catch (err) {
+      // Concurrent checkout with the same idempotency key lost the unique-index race.
+      if (err?.code === 11000 && body.idempotencyKey && String(err?.keyPattern || '').includes('idempotencyKey')) {
+        const existing = await Order.findOne({ user: req.user._id, idempotencyKey: body.idempotencyKey });
+        if (existing) {
+          const payment = await Payment.findOne({ order: existing._id }).sort({ _id: -1 });
+          return res.status(200).json({ success: true, order: existing, payment: buildPaymentIntent(existing, payment), idempotent: true });
+        }
+      }
+      throw err;
+    }
+  } catch (err) {
+    if (body.idempotencyKey) {
+      const existing = await Order.findOne({ user: req.user._id, idempotencyKey: body.idempotencyKey });
+      if (existing) {
+        const payment = await Payment.findOne({ order: existing._id }).sort({ _id: -1 });
+        return res.status(200).json({ success: true, order: existing, payment: buildPaymentIntent(existing, payment), idempotent: true });
+      }
+    }
+    throw err;
+  }
+
+  let payment;
+  try {
+    payment = await createPaymentForOrder(order, req.user._id);
+  } catch {
+    // Never leave stock or coupon usage reserved when payment cannot be initiated.
+    const pendingPayment = await Payment.findOne({ order: order._id }).sort({ _id: -1 });
+    await failOrderPayment(order, pendingPayment, 'Payment could not be started.', req.user._id);
+    throw new HttpError(502, 'We could not start your payment. Your items have been released; please try again.');
   }
 
   await Notification.create({
@@ -235,15 +457,157 @@ export async function checkout(req, res) {
   res.status(201).json({
     success: true,
     order,
-    payment: {
-      provider: 'cashfree',
-      enabled: env.cashfreeEnabled,
-      status: 'pending',
-      message: env.cashfreeEnabled
-        ? 'Cashfree is configured but live payment flow should be completed via secure server-side session creation.'
-        : 'Online payment is not yet available. Cashfree integration is pending KYC approval. Your order has been created with pending payment status.',
-    }
+    payment: buildPaymentIntent(order, payment),
   });
+}
+
+export async function verifyPayment(req, res) {
+  const { orderId, paymentId, signature } = z.object({
+    orderId: z.string().min(1),
+    paymentId: z.string().min(1),
+    signature: z.string().min(1),
+  }).parse(req.body);
+
+  const order = mongoose.isValidObjectId(orderId)
+    ? await Order.findOne({ _id: orderId, user: req.user._id })
+    : await Order.findOne({ providerOrderId: orderId, user: req.user._id });
+  if (!order) throw new HttpError(404, 'Order not found');
+  const payment = await Payment.findOne({ order: order._id }).sort({ _id: -1 });
+  if (!payment?.providerOrderId) throw new HttpError(400, 'Payment session is not ready. Please try again.');
+
+  if (order.paymentStatus === 'paid' && payment.status === 'paid' && payment.providerPaymentId === paymentId) {
+    return res.json({ success: true, order, payment, alreadyApplied: true });
+  }
+  if (order.paymentStatus !== 'pending' || payment.status !== 'pending') {
+    throw new HttpError(409, 'This order is no longer awaiting payment.');
+  }
+
+  if (!verifyPaymentSignature({ orderId: payment.providerOrderId, paymentId, signature })) {
+    throw new HttpError(400, 'Payment signature verification failed.');
+  }
+
+  let fetched;
+  try {
+    fetched = await fetchProviderPayment(paymentId, {
+      orderId: payment.providerOrderId,
+      amountPaise: rupeesToPaise(order.grandTotal),
+      currency: order.currency || 'INR',
+    });
+  } catch {
+    throw new HttpError(502, 'We could not confirm your payment right now. Please try again.');
+  }
+  if (!paymentMatchesOrder(fetched, {
+    orderId: payment.providerOrderId,
+    amountPaise: rupeesToPaise(order.grandTotal),
+    currency: order.currency || 'INR',
+  })) {
+    throw new HttpError(400, 'Payment details did not match this order.');
+  }
+
+  const result = await confirmOrderPayment(
+    order, payment, { paymentId, rawResponse: { paymentId, orderId: payment.providerOrderId, ...fetched } }, req.user._id
+  );
+  res.json({ success: true, ...result });
+}
+
+export async function failPayment(req, res) {
+  const { orderId, reason } = z.object({
+    orderId: z.string().min(1),
+    reason: z.string().max(300).optional(),
+  }).parse(req.body);
+  const order = await Order.findOne({ _id: orderId, user: req.user._id });
+  if (!order) throw new HttpError(404, 'Order not found');
+  const payment = await Payment.findOne({ order: order._id }).sort({ _id: -1 });
+  const result = await failOrderPayment(order, payment, reason, req.user._id);
+  res.json({ success: true, ...result });
+}
+
+export async function retryPayment(req, res) {
+  const { orderId } = z.object({ orderId: z.string().min(1) }).parse(req.body);
+  ensurePaymentConfigured();
+  const order = await Order.findOne({ _id: orderId, user: req.user._id });
+  if (!order) throw new HttpError(404, 'Order not found');
+  const payment = await Payment.findOne({ order: order._id }).sort({ _id: -1 });
+
+  if (order.paymentStatus === 'paid') throw new HttpError(409, 'This order is already paid.');
+  if (order.paymentStatus === 'pending' && payment?.providerOrderId) {
+    return res.json({ success: true, order, payment: buildPaymentIntent(order, payment), idempotent: true });
+  }
+  if (!['failed', 'pending'].includes(order.paymentStatus)) {
+    throw new HttpError(409, 'This order cannot be retried.');
+  }
+
+  await withOptionalTransaction(async (session) => {
+    const o = await Order.findById(order._id).session(session);
+    if (!o || o.paymentStatus === 'paid') throw new HttpError(409, 'This order is already paid.');
+    if ((o.inventoryStatus || 'released') !== 'reserved') {
+      await reserveOrderStock(o, req.user._id, session);
+    }
+    o.paymentStatus = 'pending';
+    o.fulfillmentStatus = 'pending_payment';
+    o.paymentNote = 'Awaiting payment confirmation';
+    o.statusHistory.push({ status: 'pending_payment', note: 'Payment retry started.', actor: req.user._id, at: new Date() });
+    await o.save({ session });
+  });
+
+  let freshOrder = await Order.findById(order._id);
+  let newPayment;
+  try {
+    newPayment = await createPaymentForOrder(freshOrder, req.user._id);
+  } catch {
+    const pendingPayment = await Payment.findOne({ order: freshOrder._id }).sort({ _id: -1 });
+    await failOrderPayment(freshOrder, pendingPayment, 'Payment could not be started.', req.user._id);
+    throw new HttpError(502, 'We could not start your payment. Your items have been released; please try again.');
+  }
+  freshOrder = await Order.findById(order._id);
+  res.json({ success: true, order: freshOrder, payment: buildPaymentIntent(freshOrder, newPayment) });
+}
+
+/** Signature-verified webhook. Mounted on an unauthenticated router with raw body parsing. */
+export async function razorpayWebhook(req, res) {
+  const rawBody = req.rawBody || (req.body ? JSON.stringify(req.body) : '');
+  const signature = req.get('x-razorpay-signature') || '';
+  if (!verifyWebhookSignature(rawBody, signature)) {
+    throw new HttpError(401, 'Invalid webhook signature');
+  }
+
+  let payload;
+  try { payload = JSON.parse(rawBody); } catch { throw new HttpError(400, 'Invalid webhook payload'); }
+
+  const eventName = payload?.event;
+  const entity = payload?.payload?.payment?.entity;
+  if (['payment.captured', 'payment.failed'].includes(eventName) && entity?.order_id) {
+    const payment = await Payment.findOne({ providerOrderId: entity.order_id }).sort({ _id: -1 });
+    if (payment) {
+      const order = await Order.findById(payment.order);
+      if (order) {
+        if (eventName === 'payment.captured') {
+          const matches = paymentMatchesOrder(entity, {
+            orderId: payment.providerOrderId,
+            amountPaise: rupeesToPaise(order.grandTotal),
+            currency: order.currency || 'INR',
+          });
+          if (!matches) {
+            await Notification.create({
+              type: 'payment_review',
+              title: `Payment review needed for ${order.orderNumber}`,
+              message: 'A payment notification did not match the order amount or currency. Please reconcile manually.',
+              link: `/admin/orders/${order._id}`,
+              meta: { orderId: order._id, orderNumber: order.orderNumber },
+            });
+            return res.json({ received: true, ignored: 'amount_mismatch' });
+          }
+          if (order.paymentStatus === 'pending') {
+            await confirmOrderPayment(order, payment, { paymentId: entity.id, rawResponse: entity }, null);
+          }
+        } else if (order.paymentStatus === 'pending') {
+          await failOrderPayment(order, payment, 'Payment could not be completed.', null);
+        }
+      }
+    }
+  }
+
+  res.json({ received: true });
 }
 
 export async function getMyOrders(req, res) {
@@ -254,6 +618,6 @@ export async function getMyOrders(req, res) {
 export async function getMyOrderById(req, res) {
   const order = await Order.findOne({ _id: req.params.id, user: req.user._id });
   if (!order) throw new HttpError(404, 'Order not found');
-  const payment = await Payment.findOne({ order: order._id }).sort({ createdAt: -1 });
+  const payment = await Payment.findOne({ order: order._id }).sort({ _id: -1 });
   res.json({ success: true, order, payment });
 }

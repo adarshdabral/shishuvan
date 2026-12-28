@@ -3,15 +3,17 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { api, formatINR } from '@/lib/api';
-import { Protected } from '@/components/Protected';
+import { useAuth } from '@/lib/auth';
+import { addGuestCartItem } from '@/lib/guestCart.mjs';
 import { ProductCard } from '@/components/ProductCard';
 import { EmptyState, Icon, LoadingState, StarRow, Toast } from '@/components/ui';
 
 export default function ProductPage() {
-  return <Protected><ProductInner /></Protected>;
+  return <ProductInner />;
 }
 
 function ProductInner() {
+  const { user } = useAuth();
   const params = useParams<{ slug: string }>();
   const search = useSearchParams();
   const [data, setData] = useState<any>(null);
@@ -57,7 +59,7 @@ function ProductInner() {
   if (loading) return <LoadingState label="Loading product…" />;
   if (err || !data) return <div className="wrap" style={{ padding: '60px 24px' }}><div className="card"><EmptyState icon="package" title={err || 'Product not found'} description="This product may have moved or is no longer available." action={<Link className="btn btn-primary" href="/shop">Back to shop</Link>} /></div></div>;
 
-  const { product, variants, reviews, related } = data;
+  const { product, variants, reviews, reviewSummary, related } = data;
   const selected = variants.find((v: any) => v._id === selectedVariantId) || variants[0];
   const gallery: any[] = [
     ...(selected?.images || []),
@@ -71,7 +73,28 @@ function ProductInner() {
   const addToCart = async () => {
     setErr(''); setAdding(true);
     try {
-      await api('/cart/items', { method: 'POST', json: { productId: product._id, variantId: selected._id, quantity: qty } });
+      if (user) {
+        await api('/cart/items', { method: 'POST', json: { productId: product._id, variantId: selected._id, quantity: qty } });
+      } else {
+        addGuestCartItem({
+          productId: product._id,
+          variantId: selected._id,
+          quantity: qty,
+          product: {
+            name: product.name,
+            slug: product.slug,
+            image: selected.images?.[0]?.url || product.images?.[0]?.url || '',
+          },
+          variant: {
+            sku: selected.sku,
+            ageGroupLabel: selected.ageGroupLabel,
+            attributes: selected.attributes || [],
+            stock: selected.stock,
+            price: selected.price,
+            discountedPrice: selected.discountedPrice,
+          },
+        });
+      }
       setToast(`${product.name} (${selected.ageGroupLabel}) added to your bag`);
     } catch (e: any) {
       setErr(e.message || 'Could not add to cart');
@@ -110,9 +133,10 @@ function ProductInner() {
         <div className="pdp-info">
           <p className="eyebrow">{product.category?.name || 'Babycare'}</p>
           <h1>{product.name}</h1>
-          {(product.averageRating || reviews?.length) > 0 && (
-            <div className="pdp-rating"><StarRow rating={Math.round(product.averageRating || 5)} /><span>{product.averageRating?.toFixed(1) || '5.0'} · {product.reviewCount || reviews.length} review{reviews.length === 1 ? '' : 's'}</span></div>
-          )}
+          <a className="pdp-rating" href="#reviews" aria-label={`Read ${reviewSummary?.count || 0} product reviews`}>
+            <StarRow rating={Math.round(reviewSummary?.average || 0)} />
+            <span>{reviewSummary?.count ? `${reviewSummary.average.toFixed(1)} · ${reviewSummary.count} review${reviewSummary.count === 1 ? '' : 's'}` : 'No reviews yet'} <span aria-hidden="true">· Read reviews</span></span>
+          </a>
           <p className="pdp-desc">{product.shortDescription || product.description}</p>
 
           <div className="price-block">
@@ -121,6 +145,7 @@ function ProductInner() {
               {hasDiscount && <><s>{formatINR(selected.price)}</s><span className="badge badge-success">You save {formatINR(selected.price - selected.discountedPrice)}</span></>}
             </div>
             {selected && <p className="muted" style={{ fontSize: '.84rem' }}>SKU: <strong>{selected.sku}</strong> · Age: <strong>{selected.ageGroupLabel}</strong></p>}
+            {selected?.attributes?.length > 0 && <p className="muted" style={{ fontSize: '.84rem' }}>{selected.attributes.map((attribute: any) => `${attribute.key}: ${attribute.value}`).join(' · ')}</p>}
             {selected && (
               <p className={`stock-line ${selected.stock > 0 ? 'in' : 'out'}`}>
                 <i /> {selected.stock > 0 ? `In stock — ${selected.stock} available` : 'Out of stock for this age variant'}
@@ -137,6 +162,7 @@ function ProductInner() {
                   <button key={v._id} className={`variant-card ${selectedVariantId === v._id ? 'active' : ''} ${v.stock <= 0 ? 'disabled' : ''}`}
                     onClick={() => { setSelectedVariantId(v._id); setQty(1); setActiveImage(0); }}>
                     <strong>{v.ageGroupLabel}</strong>
+                    {v.attributes?.length > 0 && <small>{v.attributes.map((attribute: any) => `${attribute.key}: ${attribute.value}`).join(' · ')}</small>}
                     <span>{formatINR(vp)}</span>
                     <small>{v.stock > 0 ? `${v.stock} left` : 'Sold out'}</small>
                   </button>
@@ -185,10 +211,26 @@ function ProductInner() {
       </div>
 
       {/* Reviews */}
-      <section className="pdp-section">
+      <section className="pdp-section" id="reviews">
         <div className="section-head" style={{ marginBottom: 20 }}>
           <div><p className="eyebrow">Real parent stories</p><h2>Reviews</h2></div>
-          {reviews?.length > 0 && <span className="badge badge-brand">{reviews.length} review{reviews.length === 1 ? '' : 's'}</span>}
+          {reviewSummary?.count > 0 && <span className="badge badge-brand">{reviewSummary.count} review{reviewSummary.count === 1 ? '' : 's'}</span>}
+        </div>
+        <div className="rating-summary card">
+          <div className="rating-overall">
+            <strong>{reviewSummary?.count ? reviewSummary.average.toFixed(1) : '—'}</strong>
+            <StarRow rating={Math.round(reviewSummary?.average || 0)} size={19} />
+            <span className="muted">{reviewSummary?.count || 0} verified and community review{reviewSummary?.count === 1 ? '' : 's'}</span>
+          </div>
+          <div className="rating-breakdown" aria-label="Rating breakdown">
+            {(reviewSummary?.breakdown || []).slice().reverse().map((entry: any) => (
+              <div className="rating-breakdown-row" key={entry.rating}>
+                <span>{entry.rating} star{entry.rating === 1 ? '' : 's'}</span>
+                <div className="rating-track" aria-hidden="true"><span style={{ width: `${reviewSummary.count ? entry.count / reviewSummary.count * 100 : 0}%` }} /></div>
+                <span className="muted">{entry.count}</span>
+              </div>
+            ))}
+          </div>
         </div>
         {reviews?.length ? (
           <div className="review-grid">
@@ -203,6 +245,12 @@ function ProductInner() {
           </div>
         ) : (
           <div className="card"><EmptyState icon="star" title="No reviews yet" description="Purchased this product? Share your thoughts from your account to help other parents." action={<Link href="/account" className="btn btn-outline">Write a review</Link>} /></div>
+        )}
+        {reviews?.length > 0 && (
+          <div className="review-submit-prompt">
+            <p className="muted">Tried this product? Your experience can help another parent.</p>
+            <Link href="/account" className="btn btn-outline">Write a review <Icon name="arrow" size={16} /></Link>
+          </div>
         )}
       </section>
 
@@ -227,7 +275,9 @@ function ProductInner() {
         .thumb.active { border-color: var(--primary); }
         .thumb img { width: 100%; height: 100%; object-fit: cover; }
         .pdp-info h1 { font-size: clamp(2rem, 3.8vw, 3rem); margin: 12px 0 10px; }
-        .pdp-rating { display: flex; align-items: center; gap: 9px; font-size: .84rem; color: var(--ink2); font-weight: 600; margin-bottom: 12px; }
+        .pdp-rating { display: inline-flex; align-items: center; gap: 9px; font-size: .84rem; color: var(--ink2); font-weight: 600; margin-bottom: 12px; text-decoration: none; border-radius: 6px; }
+        .pdp-rating:hover { color: rgb(var(--brand-700)); text-decoration: underline; }
+        .pdp-rating:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
         .pdp-desc { color: var(--ink2); font-size: .98rem; }
         .price-block { margin-top: 22px; padding: 18px 20px; border-radius: 20px; background: rgb(var(--brand-50)); border: 1px solid rgb(var(--brand-200) / .6); }
         .price-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
@@ -262,6 +312,16 @@ function ProductInner() {
         .spec-list div { display: flex; gap: 12px; padding-bottom: 9px; border-bottom: 1px solid rgb(var(--line-rgb) / .6); }
         .spec-list dt { color: var(--ink2); min-width: 120px; } .spec-list dd { margin: 0; font-weight: 600; }
         .pdp-section { margin-top: 64px; }
+        .rating-summary { padding: 22px; display: grid; grid-template-columns: minmax(180px, .7fr) 1.3fr; gap: 28px; margin-bottom: 22px; }
+        .rating-overall { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+        .rating-overall strong { font-size: 2.4rem; line-height: 1; }
+        .rating-overall :global(.stars) { color: #b7791f; }
+        .rating-overall .muted { font-size: .8rem; }
+        .rating-breakdown { display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+        .rating-breakdown-row { display: grid; grid-template-columns: 55px minmax(60px, 1fr) 30px; gap: 10px; align-items: center; font-size: .8rem; }
+        .rating-track { height: 8px; border-radius: 99px; overflow: hidden; background: rgb(var(--brand-100)); }
+        .rating-track span { display: block; height: 100%; background: #d69e2e; border-radius: inherit; }
+        .review-submit-prompt { margin-top: 22px; padding: 18px; border: 1px solid var(--line); border-radius: 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
         .review-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
         .review-card { padding: 20px; display: flex; flex-direction: column; gap: 10px; }
         .review-top { display: flex; align-items: center; gap: 10px; }
@@ -269,7 +329,7 @@ function ProductInner() {
         .review-top div { display: flex; flex-direction: column; gap: 3px; font-size: .88rem; }
         .related-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
         @media (max-width: 960px) { .pdp-grid { grid-template-columns: 1fr; gap: 32px; } .related-grid { grid-template-columns: repeat(2, 1fr); } }
-        @media (max-width: 520px) { .related-grid { grid-template-columns: 1fr; } .buy-row { flex-wrap: wrap; } }
+        @media (max-width: 520px) { .related-grid { grid-template-columns: 1fr; } .buy-row { flex-wrap: wrap; } .rating-summary { grid-template-columns: 1fr; gap: 18px; } }
       `}</style>
     </div>
   );

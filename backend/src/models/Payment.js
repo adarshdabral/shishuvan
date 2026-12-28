@@ -3,8 +3,8 @@ import mongoose from 'mongoose';
 const paymentSchema = new mongoose.Schema({
   order: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', required: true, index: true },
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  provider: { type: String, default: 'cashfree' },
-  providerOrderId: { type: String, default: '' },
+  provider: { type: String, default: 'razorpay' },
+  providerOrderId: { type: String, default: '', index: true },
   providerPaymentId: { type: String, default: '' },
   amount: { type: Number, required: true, min: 0 },
   currency: { type: String, default: 'INR' },

@@ -2,7 +2,6 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
-import { Protected } from '@/components/Protected';
 import { ProductCard } from '@/components/ProductCard';
 import { EmptyState, Icon, LoadingState, PageHero, Toast } from '@/components/ui';
 
@@ -273,10 +272,8 @@ function ShopInner() {
 
 export default function ShopPage() {
   return (
-    <Protected>
-      <Suspense fallback={<LoadingState label="Opening the shop…" />}>
-        <ShopInner />
-      </Suspense>
-    </Protected>
+    <Suspense fallback={<LoadingState label="Opening the shop…" />}>
+      <ShopInner />
+    </Suspense>
   );
 }

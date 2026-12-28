@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import { useAuth, resolvePostAuthDestination } from '@/lib/auth';
+import { mergeGuestCartIntoAccount } from '@/lib/guestCart.mjs';
 import { AuthFrame } from '@/components/AuthFrame';
 import { Icon, LoadingState } from '@/components/ui';
 
@@ -23,7 +24,10 @@ function RegisterForm() {
     try {
       const data = await api<{ user?: any }>('/auth/register', { method: 'POST', json: form });
       const user = data?.user || (await refresh());
-      if (user) setSessionUser(user);
+      if (user) {
+        setSessionUser(user);
+        await mergeGuestCartIntoAccount(api);
+      }
       const destination = resolvePostAuthDestination(nextParam, user?.role);
       router.replace(destination);
       router.refresh();

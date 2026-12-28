@@ -27,6 +27,30 @@ const parseOrigins = (...values) => {
 };
 
 const nodeEnv = process.env.NODE_ENV || 'development';
+const mediaStorage = process.env.MEDIA_STORAGE || (nodeEnv === 'production' ? 'r2' : 'local');
+if (!['local', 'r2'].includes(mediaStorage)) {
+  throw new Error('MEDIA_STORAGE must be either "local" or "r2"');
+}
+const r2AccountId = process.env.R2_ACCOUNT_ID || '';
+const r2AccessKeyId = process.env.R2_ACCESS_KEY_ID || '';
+const r2SecretAccessKey = process.env.R2_SECRET_ACCESS_KEY || '';
+const r2BucketName = process.env.R2_BUCKET_NAME || '';
+const r2PublicBaseUrl = (process.env.R2_PUBLIC_BASE_URL || '').replace(/\/+$/, '');
+if (mediaStorage === 'r2') {
+  const missing = [
+    ['R2_ACCOUNT_ID', r2AccountId],
+    ['R2_ACCESS_KEY_ID', r2AccessKeyId],
+    ['R2_SECRET_ACCESS_KEY', r2SecretAccessKey],
+    ['R2_BUCKET_NAME', r2BucketName],
+    ['R2_PUBLIC_BASE_URL', r2PublicBaseUrl],
+  ].filter(([, value]) => !value).map(([key]) => key);
+  if (missing.length) throw new Error(`Missing required R2 media environment: ${missing.join(', ')}`);
+  let publicUrl;
+  try { publicUrl = new URL(r2PublicBaseUrl); } catch { throw new Error('R2_PUBLIC_BASE_URL must be a valid HTTPS URL'); }
+  if (publicUrl.protocol !== 'https:' || publicUrl.search || publicUrl.hash || publicUrl.username || publicUrl.password) {
+    throw new Error('R2_PUBLIC_BASE_URL must be an HTTPS URL without credentials, query, or fragment');
+  }
+}
 const cookieSameSite = normalizeSameSite(process.env.COOKIE_SAMESITE || 'lax');
 const cookieSecure = process.env.COOKIE_SECURE === 'true' || nodeEnv === 'production';
 // Browsers reject SameSite=None cookies without Secure; force secure in that case.
@@ -39,6 +63,12 @@ const clientUrls = parseOrigins(
 
 export const env = {
   nodeEnv,
+  mediaStorage,
+  r2AccountId,
+  r2AccessKeyId,
+  r2SecretAccessKey,
+  r2BucketName,
+  r2PublicBaseUrl,
   port: Number(process.env.PORT || 5001),
   mongoUri: required('MONGODB_URI', 'mongodb://127.0.0.1:27017/shishuvan_store'),
   clientUrl: clientUrls[0] || required('CLIENT_URL', 'http://localhost:3000'),
@@ -56,9 +86,7 @@ export const env = {
   customerSeedUsername: process.env.CUSTOMER_SEED_USERNAME || 'customer',
   customerSeedEmail: process.env.CUSTOMER_SEED_EMAIL || 'customer@shishuvanstore.com',
   customerSeedPassword: process.env.CUSTOMER_SEED_PASSWORD || 'Customer@12345',
-  cashfreeEnabled: process.env.CASHFREE_ENABLED === 'true',
-  cashfreeAppId: process.env.CASHFREE_APP_ID || '',
-  cashfreeSecretKey: process.env.CASHFREE_SECRET_KEY || '',
-  cashfreeEnv: process.env.CASHFREE_ENV || 'sandbox',
-  cashfreeWebhookSecret: process.env.CASHFREE_WEBHOOK_SECRET || '',
+  razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
+  razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
+  razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
 };

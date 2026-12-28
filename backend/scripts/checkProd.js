@@ -45,8 +45,22 @@ const secureCookie = process.env.COOKIE_SECURE === 'true' || process.env.NODE_EN
 fail(secureCookie, 'COOKIE_SECURE=true is required so auth cookies only travel over HTTPS');
 fail(process.env.COOKIE_SAMESITE !== 'none' || secureCookie, 'COOKIE_SAMESITE=none requires secure cookies');
 
-// Cashfree stays disabled until KYC/merchant approval.
-fail(process.env.CASHFREE_ENABLED !== 'true', 'CASHFREE_ENABLED must stay false until KYC/merchant approval is complete');
+// Razorpay credentials are required for server-side order creation, signature
+// verification and webhook verification. Never expose the secrets to the client.
+for (const key of ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET']) {
+  fail(Boolean(process.env[key]), `Missing required environment variable: ${key}`);
+  fail(!isPlaceholder(process.env[key]), `${key} uses a default/placeholder value`);
+}
+fail(
+  process.env.RAZORPAY_KEY_ID !== process.env.RAZORPAY_KEY_SECRET
+  && process.env.RAZORPAY_KEY_SECRET !== process.env.RAZORPAY_WEBHOOK_SECRET,
+  'Razorpay secrets must be distinct',
+);
+fail(
+  (process.env.RAZORPAY_KEY_SECRET || '').length >= 20 && (process.env.RAZORPAY_WEBHOOK_SECRET || '').length >= 12,
+  'Razorpay secrets are too short',
+);
+fail(process.env.CASHFREE_ENABLED !== 'true', 'Legacy Cashfree flag must not be enabled');
 
 warn(process.env.NODE_ENV === 'production', 'NODE_ENV is not "production"');
 warn(

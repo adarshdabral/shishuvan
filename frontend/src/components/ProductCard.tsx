@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { api, formatINR } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { addGuestCartItem } from '@/lib/guestCart.mjs';
 import { Icon } from './ui';
 
 const FALLBACK_IMG = 'https://images.unsplash.com/photo-1515488042361-ee00e0ddd4e4?auto=format&fit=crop&w=800&q=80';
@@ -9,6 +11,7 @@ const FALLBACK_IMG = 'https://images.unsplash.com/photo-1515488042361-ee00e0ddd4
 export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
   product: any; ageGroup?: string; badge?: string; onNotify?: (msg: string) => void;
 }) {
+  const { user } = useAuth();
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -26,7 +29,24 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
     if (!v || v.stock <= 0) return;
     setAdding(true); setError('');
     try {
-      await api('/cart/items', { method: 'POST', json: { productId: product._id, variantId: v._id, quantity: 1 } });
+      if (user) {
+        await api('/cart/items', { method: 'POST', json: { productId: product._id, variantId: v._id, quantity: 1 } });
+      } else {
+        addGuestCartItem({
+          productId: product._id,
+          variantId: v._id,
+          quantity: 1,
+          product: { name: product.name, slug: product.slug, image: img },
+          variant: {
+            sku: v.sku,
+            ageGroupLabel: v.ageGroupLabel,
+            attributes: v.attributes || [],
+            stock: v.stock,
+            price: v.price,
+            discountedPrice: v.discountedPrice,
+          },
+        });
+      }
       setAdded(true);
       onNotify?.(`${product.name} (${v.ageGroupLabel}) added to your bag`);
       setTimeout(() => setAdded(false), 2200);

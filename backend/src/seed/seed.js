@@ -196,7 +196,7 @@ export async function runSeed({ disconnect = true } = {}) {
   if (faqCount === 0) {
     await FAQ.insertMany([
       { question: 'How do I choose the right age variant?', answer: 'Use the age filter on the shop page or select the age option on a product page. Each variant shows its own price and availability for that age range.', sortOrder: 0, isActive: true },
-      { question: 'Is online payment available?', answer: 'Online payment via Cashfree is being set up and will be available after merchant KYC approval. You can still place orders where enabled by the store policy.', sortOrder: 1, isActive: true },
+      { question: 'Is online payment available?', answer: 'Yes. You can pay securely at checkout using UPI, cards, net banking or wallets. Your payment is verified before we confirm and dispatch your order.', sortOrder: 1, isActive: true },
       { question: 'Can I return or exchange a product?', answer: 'Please review the product details and contact Shishuvan Store support for assistance with order-specific concerns.', sortOrder: 2, isActive: true },
     ]);
     console.log('Seed: created FAQs');

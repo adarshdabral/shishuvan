@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Protected } from './Protected';
 import { Icon, IconName } from './ui';
+import { useSiteContent } from '@/lib/siteContent';
 
 const links: { href: string; label: string; icon: IconName }[] = [
   { href: '/admin', label: 'Overview', icon: 'chart' },
@@ -19,12 +20,19 @@ const links: { href: string; label: string; icon: IconName }[] = [
 
 export function AdminShell({ title, children }: { title: string; children: React.ReactNode }) {
   const pathname = usePathname();
+  const { home } = useSiteContent();
+  const logoUrl = home.siteLinks.logoUrl;
   return (
     <Protected role="admin">
       <div className="admin-shell">
         <header className="admin-topbar">
           <div className="wrap admin-topbar-inner">
-            <Link href="/" className="admin-logo">shishu<span>van</span> <em>studio</em></Link>
+            <Link href="/" className="admin-logo" aria-label="ShishuVan home">
+              {logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={logoUrl} alt="" />
+              ) : <>shishu<span>van</span> <em>studio</em></>}
+            </Link>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <span className="badge badge-brand">Admin</span>
               <Link href="/" className="btn btn-outline btn-sm">View storefront <Icon name="arrow" size={15} /></Link>

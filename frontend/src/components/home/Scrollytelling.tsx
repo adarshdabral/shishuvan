@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   motion,
   useMotionValueEvent,
@@ -18,32 +18,111 @@ type Gate = (dest: string) => void;
 
 const spring = { stiffness: 220, damping: 34, mass: 0.25 };
 
+/** Tracks compact viewports so parallax travel stays proportional on small screens. */
+function useCompactViewport() {
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 900px)');
+    const update = () => setCompact(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+  return compact;
+}
+
 function centersFor(count: number) {
   return Array.from({ length: count }, (_, i) => (i + 0.5) / count);
 }
 
+/**
+ * Disjoint opacity envelopes: adjacent chapters can never be visible at the
+ * same time. Each chapter is fully opaque around its center and fades to zero
+ * exactly at the boundary with its neighbour, so transitions cross through a
+ * brief clean handoff instead of stacking two text layers.
+ */
 function chapterWeight(v: number, index: number, count: number) {
-  const centers = centersFor(count);
+  if (count <= 1) return 1;
   const step = 1 / count;
-  const half = step * 0.63;
-  const fade = step * 0.27;
-  const d = Math.abs(v - centers[index]);
-  if (d <= half - fade) return 1;
-  if (d >= half + fade) return 0;
-  return 1 - (d - (half - fade)) / (2 * fade);
+  const center = (index + 0.5) * step;
+  const p = Math.min(1, Math.max(0, v));
+  // First and last chapters stay opaque at their respective section ends.
+  const d = index === 0 ? Math.max(0, p - center)
+    : index === count - 1 ? Math.max(0, center - p)
+    : Math.abs(p - center);
+  const hold = step * 0.30;
+  const edge = step * 0.5;
+  if (d <= hold) return 1;
+  if (d >= edge) return 0;
+  return 1 - (d - hold) / (edge - hold);
+}
+
+function activeChapter(v: number, count: number) {
+  return Math.max(0, Math.min(count - 1, Math.floor(v * count)));
+}
+
+/** Shared pinning, scroll progression, chapter state and step navigation for
+ *  both Brand Story and Product Showcase. No scroll hijacking: the section is
+ *  simply tall, with a sticky viewport and progress derived from native scroll. */
+function usePinnedChapterSequence(count: number) {
+  const ref = useRef<HTMLElement>(null);
+  const reduced = useReducedMotion();
+  const [active, setActive] = useState(0);
+  const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end end'] });
+  const p = useSpring(scrollYProgress, spring);
+
+  useMotionValueEvent(p, 'change', v => {
+    const next = activeChapter(v, count);
+    setActive(prev => (prev === next ? prev : next));
+  });
+
+  const jumpTo = (i: number) => {
+    const el = ref.current;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top + window.scrollY;
+    const travel = Math.max(0, el.offsetHeight - window.innerHeight);
+    window.scrollTo({ top: top + travel * centersFor(count)[i], behavior: reduced ? 'auto' : 'smooth' });
+  };
+
+  return { ref, p, active, jumpTo, totalLabel: String(count).padStart(2, '0') };
+}
+
+function SequenceProgress({ steps, progress, active, jumpTo, label }: {
+  steps: { key: string; num: string; label: string }[];
+  progress: MotionValue<number>; active: number; jumpTo: (i: number) => void; label: string;
+}) {
+  const railScale = useTransform(progress, [0, 1], [0.06, 1]);
+  return (
+    <div className="st-seq-progress">
+      <div className="st-seq-progress-track" aria-hidden="true">
+        <motion.div className="st-seq-progress-fill" style={{ scaleX: railScale }} />
+      </div>
+      <div className="st-seq-progress-steps" role="tablist" aria-label={label}
+        style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
+        {steps.map((s, i) => (
+          <button key={s.key} type="button" role="tab" aria-selected={active === i}
+            className={active === i ? 'active' : ''} onClick={() => jumpTo(i)}>
+            <strong>{s.num}</strong><span>{s.label}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function useChapterMotion(progress: MotionValue<number>, index: number, count: number) {
   const center = centersFor(count)[index];
   const opacity = useTransform(progress, v => chapterWeight(v, index, count));
-  const y = useTransform(progress, v => (1 - chapterWeight(v, index, count)) * (v < center ? 38 : -38));
-  const scale = useTransform(progress, v => 1.14 - 0.12 * chapterWeight(v, index, count));
+  // Percentage-based motion scales with the element instead of colliding with
+  // fixed-height copy containers on narrow viewports.
+  const y = useTransform(progress, v => `${((1 - chapterWeight(v, index, count)) * (v < center ? 3 : -3)).toFixed(2)}%`);
+  const scale = useTransform(progress, v => 1.08 - 0.08 * chapterWeight(v, index, count));
   return { opacity, y, scale };
 }
 
 function StoryShot({ chapter, progress, index, count, insetX, insetRotate }: {
   chapter: StoryChapter; progress: MotionValue<number>; index: number; count: number;
-  insetX: MotionValue<number>; insetRotate: MotionValue<number>;
+  insetX: MotionValue<string>; insetRotate: MotionValue<number>;
 }) {
   const { opacity, y, scale } = useChapterMotion(progress, index, count);
   return (
@@ -72,14 +151,14 @@ function StoryCopy({ chapter, progress, index, count, active, totalLabel, ctaLab
   return (
     <motion.div
       className="st-story-copy"
-      style={{ opacity, y, pointerEvents: active ? 'auto' : 'none' }}
+      style={{ opacity, y, visibility: active ? 'visible' : 'hidden', pointerEvents: active ? 'auto' : 'none' }}
       aria-hidden={!active}
     >
       <p className="eyebrow" style={{ color: 'var(--accent)' }}>{chapter.num} / {totalLabel} · {chapter.eyebrow}</p>
       <h2>{chapter.title}</h2>
       <p>{chapter.text}</p>
       {chapter.detail && <div className="st-story-detail"><Icon name="check" size={15} /> {chapter.detail}</div>}
-      {ctaLabel && <a href={ctaLink} onClick={onCta} className="btn btn-blush">{ctaLabel} <Icon name="arrow" size={17} /></a>}
+      {ctaLabel && <a href={ctaLink} onClick={onCta} tabIndex={active ? 0 : -1} className="btn btn-blush">{ctaLabel} <Icon name="arrow" size={17} /></a>}
     </motion.div>
   );
 }
@@ -87,11 +166,13 @@ function StoryCopy({ chapter, progress, index, count, active, totalLabel, ctaLab
 function ShowcaseShot({ item, progress, index, count }: {
   item: ShowcaseItem; progress: MotionValue<number>; index: number; count: number;
 }) {
-  const { opacity } = useChapterMotion(progress, index, count);
+  const { opacity, y, scale } = useChapterMotion(progress, index, count);
   return (
     <motion.div className="st-showcase-shot" style={{ opacity }}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={item.img} alt={item.name} loading={index === 0 ? 'eager' : 'lazy'} />
+      <motion.div className="st-showcase-shot-img" style={{ scale, y }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={item.img} alt={item.name} loading={index === 0 ? 'eager' : 'lazy'} />
+      </motion.div>
     </motion.div>
   );
 }
@@ -104,14 +185,14 @@ function ShowcaseCopy({ item, progress, index, count, active, totalLabel, gate }
   return (
     <motion.div
       className="st-showcase-copy"
-      style={{ opacity, y, pointerEvents: active ? 'auto' : 'none' }}
+      style={{ opacity, y, visibility: active ? 'visible' : 'hidden', pointerEvents: active ? 'auto' : 'none' }}
       aria-hidden={!active}
     >
       <span className="st-showcase-index">0{index + 1} / {totalLabel}</span>
       <h3>{item.name}</h3>
       <p className="muted">{item.desc}</p>
       <div className="ff-bottom"><strong>{formatINR(item.price)}</strong>
-        <button type="button" className="btn btn-primary" onClick={() => gate(item.slug ? `/product/${item.slug}` : '/shop')}>
+        <button type="button" tabIndex={active ? 0 : -1} className="btn btn-primary" onClick={() => gate(item.slug ? `/product/${item.slug}` : '/shop')}>
           Shop this piece <Icon name="arrow" size={17} />
         </button>
       </div>
@@ -140,17 +221,19 @@ export function HeroVisualLayers() {
   const hero = home.hero;
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
+  const compact = useCompactViewport();
   const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end start'] });
   const p = useSpring(scrollYProgress, spring);
+  const amp = compact ? 0.35 : 1;
 
-  const blobY = useTransform(p, [0, 1], [0, 140]);
+  const blobY = useTransform(p, [0, 1], [0, 140 * amp]);
   const blobScale = useTransform(p, [0, 1], [1, 1.18]);
   const blobRotate = useTransform(p, [0, 1], [0, 12]);
-  const photoY = useTransform(p, [0, 1], [0, -80]);
+  const photoY = useTransform(p, [0, 1], [0, -80 * amp]);
   const photoScale = useTransform(p, [0, 1], [1, 1.08]);
-  const cardY = useTransform(p, [0, 1], [0, -165]);
+  const cardY = useTransform(p, [0, 1], [0, -165 * amp]);
   const cardRotate = useTransform(p, [0, 1], [0, -6]);
-  const stickerY = useTransform(p, [0, 1], [0, -125]);
+  const stickerY = useTransform(p, [0, 1], [0, -125 * amp]);
   const stickerRotate = useTransform(p, [0, 1], [0, 14]);
   const washOpacity = useTransform(p, [0, 1], [0, 0.5]);
   const stickerLines = hero.stickerText.split('\n');
@@ -219,33 +302,15 @@ export function BrandStory({ gate }: { gate: Gate }) {
   const chapters = home.brandStory.chapters.length ? home.brandStory.chapters : DEFAULT_HOME_CONTENT.brandStory.chapters;
   const ctaLink = home.brandStory.ctaLink || '/shop';
   const count = chapters.length;
-  const ref = useRef<HTMLElement>(null);
   const reduced = useReducedMotion();
-  const [active, setActive] = useState(0);
-  const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end end'] });
-  const p = useSpring(scrollYProgress, spring);
+  const { ref, p, active, jumpTo, totalLabel } = usePinnedChapterSequence(count);
 
-  useMotionValueEvent(p, 'change', v => {
-    const next = Math.min(count - 1, Math.floor(v * count));
-    setActive(prev => (prev === next ? prev : next));
-  });
-
-  const railScale = useTransform(p, [0, 1], [0.06, 1]);
   const glowY = useTransform(p, [0, 1], [-110, 140]);
   const glowScale = useTransform(p, [0, 1], [0.85, 1.35]);
   const numeralY = useTransform(p, [0, 1], [60, -60]);
   const numeralOpacity = useTransform(p, [0, 0.15, 0.85, 1], [0.2, 0.42, 0.42, 0.2]);
-  const insetX = useTransform(p, [0, 1], [70, -70]);
+  const insetX = useTransform(p, [0, 1], ['22%', '-22%']);
   const insetRotate = useTransform(p, [0, 1], [-4, 4]);
-  const totalLabel = String(count).padStart(2, '0');
-
-  const jumpTo = (i: number) => {
-    const el = ref.current;
-    if (!el) return;
-    const top = el.getBoundingClientRect().top + window.scrollY;
-    const travel = el.offsetHeight - (window.innerHeight - 74);
-    window.scrollTo({ top: top + travel * centersFor(count)[i], behavior: reduced ? 'auto' : 'smooth' });
-  };
 
   const cta = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -258,7 +323,7 @@ export function BrandStory({ gate }: { gate: Gate }) {
         <div className="wrap">
           <p className="eyebrow" style={{ color: 'var(--accent)' }}>ShishuVan · Our Story</p>
           <h2 style={{ color: '#fff', fontSize: 'clamp(2rem, 4vw, 3.2rem)', marginBottom: 36 }}>{home.brandStory.staticHeading}</h2>
-          <div className="st-story-static-grid" style={{ gridTemplateColumns: `repeat(${Math.min(count, 3)}, minmax(0, 1fr))` }}>
+          <div className="st-story-static-grid" style={{ '--static-cols': Math.min(count, 3) } as React.CSSProperties}>
             {chapters.map((c: StoryChapter) => (
               <article key={c.num} className="st-story-static-card">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -283,12 +348,15 @@ export function BrandStory({ gate }: { gate: Gate }) {
   }
 
   return (
-    <section className="st-story" ref={ref} id="campaign" aria-label="Our story, told as you scroll">
+    <section className="st-story" ref={ref} id="campaign" aria-label="Our story, told as you scroll"
+      style={{ height: `${(count + 1) * 100}svh` }}>
       <div className="st-story-sticky">
-        <motion.div className="st-story-glow" aria-hidden="true" style={{ y: glowY, scale: glowScale }} />
-        <motion.div className="st-story-numeral" aria-hidden="true" style={{ y: numeralY, opacity: numeralOpacity }}>
-          {chapters[active]?.num}
-        </motion.div>
+        <div className="st-story-bg" aria-hidden="true">
+          <motion.div className="st-story-glow" style={{ y: glowY, scale: glowScale }} />
+          <motion.div className="st-story-numeral" style={{ y: numeralY, opacity: numeralOpacity }}>
+            {chapters[active]?.num}
+          </motion.div>
+        </div>
 
         <div className="wrap st-story-grid">
           <div className="st-story-stage">
@@ -308,20 +376,10 @@ export function BrandStory({ gate }: { gate: Gate }) {
               ))}
             </div>
 
-            <div className="st-story-progress">
-              <div className="st-story-progress-track" aria-hidden="true">
-                <motion.div className="st-story-progress-fill" style={{ scaleX: railScale }} />
-              </div>
-              <div className="st-story-progress-steps" role="tablist" aria-label="Story chapters"
-                style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
-                {chapters.map((c: StoryChapter, i: number) => (
-                  <button key={c.num} type="button" role="tab" aria-selected={active === i}
-                    className={active === i ? 'active' : ''} onClick={() => jumpTo(i)}>
-                    <strong>{c.num}</strong><span>{c.eyebrow.split('·')[0].trim()}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <SequenceProgress label="Story chapters" active={active} jumpTo={jumpTo} progress={p}
+              steps={chapters.map((c: StoryChapter) => ({
+                key: c.num, num: c.num, label: c.eyebrow.split('·')[0].trim(),
+              }))} />
           </div>
         </div>
       </div>
@@ -337,33 +395,21 @@ export function ProductShowcase({ gate }: { gate: Gate }) {
   const heading = home.showcase;
   const showcaseItems: ShowcaseItem[] = heading.items.length ? heading.items : DEFAULT_HOME_CONTENT.showcase.items;
   const count = showcaseItems.length;
-  const ref = useRef<HTMLElement>(null);
   const reduced = useReducedMotion();
-  const [active, setActive] = useState(0);
-  const { scrollYProgress } = useScroll({ target: ref, offset: ['start end', 'end start'] });
-  const p = useSpring(scrollYProgress, spring);
-
-  useMotionValueEvent(p, 'change', v => {
-    const next = Math.min(count - 1, Math.floor(v * count));
-    setActive(prev => (prev === next ? prev : next));
-  });
+  const { ref, p, active, jumpTo, totalLabel } = usePinnedChapterSequence(count);
 
   const bgColors = ['#EFE7FF', '#FFE8EE', '#E5F5EC', '#EAF2FF', '#FFF5E6', '#F1EAFF'];
-  const bg = useTransform(p, v => bgColors[Math.min(count - 1, Math.floor(v * count))] || bgColors[0]);
-  const stageY = useTransform(p, [0, 1], [70, -70]);
-  const stageScale = useTransform(p, [0, 0.5, 1], [0.92, 1.02, 0.94]);
-  const stageRotate = useTransform(p, [0, 1], [-4, 4]);
-  const ringX = useTransform(p, [0, 1], [-90, 90]);
-  const ringY = useTransform(p, [0, 1], [40, -60]);
-  const bigNumY = useTransform(p, [0, 1], [50, -50]);
-  const totalLabel = String(count).padStart(2, '0');
+  const bg = useTransform(p, v => bgColors[activeChapter(v, count)] || bgColors[0]);
+  const ringX = useTransform(p, [0, 1], ['-18%', '18%']);
+  const ringY = useTransform(p, [0, 1], ['8%', '-12%']);
+  const bigNumY = useTransform(p, [0, 1], ['8%', '-8%']);
 
   if (reduced) {
     return (
       <section className="st-showcase-static" aria-label="Featured pieces">
         <div className="wrap">
           <EditableHeading group={heading} />
-          <div className="st-showcase-static-grid" style={{ gridTemplateColumns: `repeat(${Math.min(count, 3)}, minmax(0, 1fr))` }}>
+          <div className="st-showcase-static-grid" style={{ '--static-cols': Math.min(count, 3) } as React.CSSProperties}>
             {showcaseItems.map((it, i) => (
               <article key={i} className="card st-showcase-static-card">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -387,34 +433,47 @@ export function ProductShowcase({ gate }: { gate: Gate }) {
   }
 
   return (
-    <motion.section className="st-showcase" ref={ref} style={{ backgroundColor: bg }} aria-label="Featured pieces">
-      <motion.div className="st-showcase-ring" aria-hidden="true" style={{ x: ringX, y: ringY }} />
-      <motion.div className="st-showcase-num" aria-hidden="true" style={{ y: bigNumY }}>
-        {(showcaseItems[active]?.name || '').split(' ')[0].toUpperCase()}
-      </motion.div>
-      <div className="wrap st-showcase-inner">
-        <div className="st-showcase-head">
-          <EditableHeading group={heading} />
-          {heading.description && <p className="muted">{heading.description}</p>}
+    <motion.section className="st-showcase" ref={ref} style={{ backgroundColor: bg, height: `${(count + 1) * 100}svh` }}
+      aria-label="Featured pieces">
+      <div className="st-showcase-sticky">
+        <div className="st-showcase-bg" aria-hidden="true">
+          <motion.div className="st-showcase-ring" style={{ x: ringX, y: ringY }} />
+          <motion.div className="st-showcase-num" style={{ y: bigNumY }}>
+            {(showcaseItems[active]?.name || '').split(' ')[0].toUpperCase()}
+          </motion.div>
         </div>
 
-        <div className="st-showcase-grid">
-          <div className="st-showcase-visual">
-            <motion.div className="st-showcase-frame" style={{ y: stageY, scale: stageScale, rotate: stageRotate }}>
-              {showcaseItems.map((it, i) => (
-                <ShowcaseShot key={i} item={it} progress={p} index={i} count={count} />
-              ))}
-              {showcaseItems[active]?.age && (
-                <div className="st-showcase-badge"><Icon name="sparkle" size={15} /> {showcaseItems[active].age}</div>
-              )}
-            </motion.div>
+        <div className="wrap st-showcase-inner">
+          <div className="st-showcase-head">
+            <EditableHeading group={heading} />
+            {heading.description && <p className="muted">{heading.description}</p>}
           </div>
 
-          <div className="st-showcase-copy-wrap">
-            {showcaseItems.map((it, i) => (
-              <ShowcaseCopy key={i} item={it} progress={p} index={i} count={count}
-                active={active === i} totalLabel={totalLabel} gate={gate} />
-            ))}
+          <div className="st-showcase-grid">
+            <div className="st-showcase-visual">
+              <div className="st-showcase-frame">
+                {showcaseItems.map((it, i) => (
+                  <ShowcaseShot key={i} item={it} progress={p} index={i} count={count} />
+                ))}
+                {showcaseItems[active]?.age && (
+                  <div className="st-showcase-badge"><Icon name="sparkle" size={15} /> {showcaseItems[active].age}</div>
+                )}
+              </div>
+            </div>
+
+            <div className="st-showcase-right">
+              <div className="st-showcase-copy-wrap">
+                {showcaseItems.map((it, i) => (
+                  <ShowcaseCopy key={i} item={it} progress={p} index={i} count={count}
+                    active={active === i} totalLabel={totalLabel} gate={gate} />
+                ))}
+              </div>
+
+              <SequenceProgress label="Featured pieces" active={active} jumpTo={jumpTo} progress={p}
+                steps={showcaseItems.map((it, i) => ({
+                  key: String(i), num: String(i + 1).padStart(2, '0'), label: it.name.split(' ')[0],
+                }))} />
+            </div>
           </div>
         </div>
       </div>
@@ -434,14 +493,14 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
   const p = useSpring(scrollYProgress, spring);
 
   const panelBg = useTransform(p, [0, 0.45, 1], ['#F1EAFF', '#6D28D9', '#2E1065']);
-  const panelScale = useTransform(p, [0, 0.5, 1], [0.86, 1, 1.04]);
+  const panelScale = useTransform(p, [0, 0.5, 1], [0.9, 1, 1]);
   const panelRadius = useTransform(p, [0, 0.5, 1], [64, 28, 20]);
-  const imgY = useTransform(p, [0, 1], [-70, 70]);
-  const imgScale = useTransform(p, [0, 1], [1.2, 1]);
-  const copyY = useTransform(p, [0, 1], [60, -30]);
+  const imgY = useTransform(p, [0, 1], ['-6%', '6%']);
+  const imgScale = useTransform(p, [0, 1], [1.16, 1]);
+  const copyY = useTransform(p, [0, 1], ['8%', '-5%']);
   const ctaOpacity = useTransform(p, [0.35, 0.62], [0, 1]);
   const ctaPointer = useTransform(p, v => (v > 0.42 ? 'auto' : 'none'));
-  const noteY = useTransform(p, [0, 1], [40, -40]);
+  const noteY = useTransform(p, [0, 1], ['10%', '-10%']);
 
   const actions = (staticBtn = false) => (
     <div className={staticBtn ? undefined : 'st-close-actions'}

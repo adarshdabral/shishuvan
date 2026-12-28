@@ -28,7 +28,8 @@ process.env.CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
 process.env.JWT_ACCESS_SECRET = randomBytes(32).toString('hex');
 process.env.JWT_REFRESH_SECRET = randomBytes(32).toString('hex');
 process.env.COOKIE_SECURE = 'false';
-process.env.CASHFREE_ENABLED = 'false';
+// NODE_ENV=test activates the simulated payment adapter (no external API calls).
+delete process.env.CASHFREE_ENABLED;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let mongod;

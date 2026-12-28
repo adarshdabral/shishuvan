@@ -4,14 +4,26 @@ import Link from 'next/link';
 import { AdminShell } from '@/components/AdminShell';
 import { api, API_URL } from '@/lib/api';
 import { ProductImageEditor } from '@/components/admin/ProductImageEditor';
+import { VariantAttributesEditor } from '@/components/admin/VariantAttributesEditor';
 import { EmptyState, Icon, StatusBadge } from '@/components/ui';
+
+const newVariant = () => ({
+  sku: '',
+  ageGroupLabel: '',
+  minAgeMonths: '',
+  maxAgeMonths: '',
+  price: '',
+  stock: '0',
+  lowStockThreshold: '5',
+  attributes: [] as { key: string; value: string }[],
+});
 
 export default function AdminProductsPage() {
   const [products, setProducts] = useState<any[]>([]);
   const [q, setQ] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
-  const [form, setForm] = useState<any>({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', images: [], isActive: true, isFeatured: false });
+  const [form, setForm] = useState<any>({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', images: [], isActive: true, isFeatured: false, variants: [newVariant()] });
   const [categories, setCategories] = useState<any[]>([]);
   const [uploading, setUploading] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
@@ -27,11 +39,26 @@ export default function AdminProductsPage() {
   const create = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setMsg('');
     try {
-      await api('/admin/products', { method: 'POST', json: { ...form, tags: [] } });
-      setMsg('Product created. Open it to add age variants.');
-      setForm({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', images: [], isActive: true, isFeatured: false });
+      const variants = form.variants.map((variant: any) => ({
+        ...variant,
+        minAgeMonths: Number(variant.minAgeMonths),
+        maxAgeMonths: Number(variant.maxAgeMonths),
+        price: Number(variant.price),
+        stock: Number(variant.stock),
+        lowStockThreshold: Number(variant.lowStockThreshold),
+      }));
+      await api('/admin/products', { method: 'POST', json: { ...form, variants, tags: [] } });
+      setMsg('Product and variants created.');
+      setForm({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', images: [], isActive: true, isFeatured: false, variants: [newVariant()] });
       load();
     } catch (e: any) { setErr(e.message); }
+  };
+
+  const updateVariantDraft = (index: number, patch: Record<string, unknown>) => {
+    setForm((current: any) => ({
+      ...current,
+      variants: current.variants.map((variant: any, currentIndex: number) => currentIndex === index ? { ...variant, ...patch } : variant),
+    }));
   };
 
   const runCsv = async (dryRun: boolean) => {
@@ -71,6 +98,27 @@ export default function AdminProductsPage() {
           </div>
           <div className="span-2"><label className="label" htmlFor="ap-short">Short description</label><input id="ap-short" className="input" value={form.shortDescription} onChange={e=>setForm({...form,shortDescription:e.target.value})} /></div>
           <div className="span-2"><label className="label" htmlFor="ap-desc">Description</label><textarea id="ap-desc" className="textarea" value={form.description} onChange={e=>setForm({...form,description:e.target.value})} /></div>
+          <div className="span-2">
+            <div className="panel-head"><div><p className="eyebrow">Purchasable options</p><h3 style={{ marginTop: 6 }}>Product variants</h3></div>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setForm((current: any) => ({ ...current, variants: [...current.variants, newVariant()] }))}>Add variant</button>
+            </div>
+            {form.variants.map((variant: any, index: number) => (
+              <fieldset key={index} className="panel" style={{ marginBottom: 14 }}>
+                <legend className="label">Variant {index + 1}</legend>
+                <div className="form-grid cols-4">
+                  <div><label className="label" htmlFor={`ap-v${index}-sku`}>SKU</label><input id={`ap-v${index}-sku`} className="input" value={variant.sku} onChange={event => updateVariantDraft(index, { sku: event.target.value })} required /></div>
+                  <div><label className="label" htmlFor={`ap-v${index}-age`}>Option label</label><input id={`ap-v${index}-age`} className="input" value={variant.ageGroupLabel} onChange={event => updateVariantDraft(index, { ageGroupLabel: event.target.value })} placeholder="2-3 years / Lavender, size 3Y" required /></div>
+                  <div><label className="label" htmlFor={`ap-v${index}-min`}>Min age (months)</label><input id={`ap-v${index}-min`} className="input" type="number" min="0" value={variant.minAgeMonths} onChange={event => updateVariantDraft(index, { minAgeMonths: event.target.value })} required /></div>
+                  <div><label className="label" htmlFor={`ap-v${index}-max`}>Max age (months)</label><input id={`ap-v${index}-max`} className="input" type="number" min="0" value={variant.maxAgeMonths} onChange={event => updateVariantDraft(index, { maxAgeMonths: event.target.value })} required /></div>
+                  <div><label className="label" htmlFor={`ap-v${index}-price`}>Price (₹)</label><input id={`ap-v${index}-price`} className="input" type="number" min="0" step="0.01" value={variant.price} onChange={event => updateVariantDraft(index, { price: event.target.value })} required /></div>
+                  <div><label className="label" htmlFor={`ap-v${index}-stock`}>Stock</label><input id={`ap-v${index}-stock`} className="input" type="number" min="0" step="1" value={variant.stock} onChange={event => updateVariantDraft(index, { stock: event.target.value })} required /></div>
+                  <div><label className="label" htmlFor={`ap-v${index}-low`}>Low-stock threshold</label><input id={`ap-v${index}-low`} className="input" type="number" min="0" step="1" value={variant.lowStockThreshold} onChange={event => updateVariantDraft(index, { lowStockThreshold: event.target.value })} required /></div>
+                  <div className="span-2"><VariantAttributesEditor attributes={variant.attributes} onChange={attributes => updateVariantDraft(index, { attributes })} /></div>
+                  {form.variants.length > 1 && <div className="span-2"><button type="button" className="btn btn-outline btn-sm" onClick={() => setForm((current: any) => ({ ...current, variants: current.variants.filter((_: any, currentIndex: number) => currentIndex !== index) }))}>Remove variant</button></div>}
+                </div>
+              </fieldset>
+            ))}
+          </div>
           <div style={{ display: 'flex', gap: 24, alignItems: 'center', flexWrap: 'wrap' }}>
             <label className="admin-check"><input type="checkbox" checked={form.isActive} onChange={e=>setForm({...form,isActive:e.target.checked})} /> Active</label>
             <label className="admin-check"><input type="checkbox" checked={form.isFeatured} onChange={e=>setForm({...form,isFeatured:e.target.checked})} /> Featured</label>

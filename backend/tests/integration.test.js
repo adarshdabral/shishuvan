@@ -21,7 +21,7 @@ process.env.CLIENT_URL = 'http://localhost:3000';
 process.env.JWT_ACCESS_SECRET = randomBytes(32).toString('hex');
 process.env.JWT_REFRESH_SECRET = randomBytes(32).toString('hex');
 process.env.COOKIE_SECURE = 'false';
-process.env.CASHFREE_ENABLED = 'false';
+delete process.env.CASHFREE_ENABLED;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let mongod, server, base, dbpath, models, DEFAULT_HOME_CONTENT;
@@ -94,6 +94,8 @@ before(async () => {
     ProductVariant: (await import('../src/models/ProductVariant.js')).ProductVariant,
     Coupon: (await import('../src/models/Coupon.js')).Coupon,
     InventoryMovement: (await import('../src/models/InventoryMovement.js')).InventoryMovement,
+    Order: (await import('../src/models/Order.js')).Order,
+    Payment: (await import('../src/models/Payment.js')).Payment,
     HomeContent: (await import('../src/models/Content.js')).HomeContent,
     CarouselItem: (await import('../src/models/Content.js')).CarouselItem,
     FAQ: (await import('../src/models/Content.js')).FAQ,
@@ -256,10 +258,48 @@ test('landing contract is additive and serves default homepage content', async (
   assert.equal(landing.data.featuredProducts[0].product.displayVariant.effectivePrice, 1890);
 });
 
+test('authenticated cart merge validates guest items and combines duplicate variants', async () => {
+  const unauthenticated = await req('/api/cart/merge', {
+    method: 'POST',
+    json: { items: [{ productId, variantId, quantity: 1 }] },
+  });
+  assert.equal(unauthenticated.status, 401);
+
+  await req('/api/cart', { method: 'DELETE', cookie: customerCookie });
+  await req('/api/cart/items', {
+    method: 'POST',
+    cookie: customerCookie,
+    json: { productId, variantId, quantity: 2 },
+  });
+  const merged = await req('/api/cart/merge', {
+    method: 'POST',
+    cookie: customerCookie,
+    json: {
+      items: [
+        { productId, variantId, quantity: 3 },
+        { productId, variantId, quantity: 1 },
+      ],
+    },
+  });
+  assert.equal(merged.status, 200, JSON.stringify(merged.data));
+  assert.equal(merged.data.cart.items.length, 1);
+  assert.equal(merged.data.cart.items[0].quantity, 6);
+
+  const invalidVariant = await req('/api/cart/merge', {
+    method: 'POST',
+    cookie: customerCookie,
+    json: { items: [{ productId, variantId: '000000000000000000000000', quantity: 1 }] },
+  });
+  assert.equal(invalidVariant.status, 404);
+  assert.equal((await req('/api/cart', { cookie: customerCookie })).data.cart.items[0].quantity, 6);
+  await req('/api/cart', { method: 'DELETE', cookie: customerCookie });
+});
+
 test('homepage CMS read/update/validation/optimistic concurrency/reset', async () => {
   const initial = await req('/api/admin/home-content', { cookie: adminCookie });
   assert.equal(initial.status, 200);
   assert.equal(initial.data.revision, 1);
+  assert.equal(initial.data.content.siteLinks.logoUrl, '');
 
   const edited = structuredClone(initial.data.content);
   edited.hero.titleAccent = 'Edited from CMS';
@@ -285,6 +325,14 @@ test('homepage CMS read/update/validation/optimistic concurrency/reset', async (
   });
   assert.equal(rejected.status, 400);
   assert.ok(Array.isArray(rejected.data.details));
+
+  const unsafeLogo = structuredClone(edited);
+  unsafeLogo.siteLinks.logoUrl = 'https://example.test/brand.svg';
+  const rejectedLogo = await req('/api/admin/home-content', {
+    method: 'PUT', cookie: adminCookie, json: { content: unsafeLogo, revision: 2 },
+  });
+  assert.equal(rejectedLogo.status, 400);
+  assert.ok(rejectedLogo.data.details.some(detail => detail.includes('logoUrl')));
 
   const reset = await req('/api/admin/home-content/reset', { method: 'POST', cookie: adminCookie });
   assert.equal(reset.status, 200);
@@ -371,6 +419,81 @@ test('upload validates magic bytes and serves immutable cache headers', async ()
   assert.equal((await req('/uploads/does-not-exist.png')).status, 404);
 });
 
+test('product creation saves multiple priced variants and their attributes', async () => {
+  const created = await req('/api/admin/products', {
+    method: 'POST',
+    cookie: adminCookie,
+    json: {
+      name: 'Multi-variant product',
+      category: categoryId,
+      variants: [
+        {
+          sku: 'MULTI-VAR-1',
+          ageGroupLabel: '1-2 years',
+          minAgeMonths: 12,
+          maxAgeMonths: 24,
+          price: 1200,
+          stock: 5,
+          attributes: [{ key: 'Color', value: 'Lavender' }, { key: 'Size', value: '2Y' }],
+        },
+        {
+          sku: 'MULTI-VAR-2',
+          ageGroupLabel: '2-3 years',
+          minAgeMonths: 24,
+          maxAgeMonths: 36,
+          price: 1400,
+          stock: 3,
+          attributes: [{ key: 'Color', value: 'Rose' }, { key: 'Size', value: '3Y' }],
+        },
+      ],
+    },
+  });
+
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  try {
+    assert.equal(created.data.variants.length, 2);
+    const detail = await req(`/api/admin/products/${created.data.product._id}`, { cookie: adminCookie });
+    assert.equal(detail.status, 200);
+    assert.deepEqual(detail.data.variants.map(item => item.attributes.map(({ key, value }) => ({ key, value }))), [
+      [{ key: 'Color', value: 'Lavender' }, { key: 'Size', value: '2Y' }],
+      [{ key: 'Color', value: 'Rose' }, { key: 'Size', value: '3Y' }],
+    ]);
+    const publicProduct = await req(`/api/catalog/products/${created.data.product.slug}`);
+    assert.deepEqual(publicProduct.data.variants[0].attributes.map(({ key, value }) => ({ key, value })), [
+      { key: 'Color', value: 'Lavender' },
+      { key: 'Size', value: '2Y' },
+    ]);
+    const selectedVariant = created.data.variants[0];
+    const added = await req('/api/cart/items', {
+      method: 'POST',
+      cookie: customerCookie,
+      json: { productId: created.data.product._id, variantId: selectedVariant._id, quantity: 1 },
+    });
+    assert.deepEqual(added.data.cart.items[0].variant.attributes.map(({ key, value }) => ({ key, value })), [
+      { key: 'Color', value: 'Lavender' },
+      { key: 'Size', value: '2Y' },
+    ]);
+    const checkout = await req('/api/orders/checkout', {
+      method: 'POST',
+      cookie: customerCookie,
+      json: {
+        shippingAddress: {
+          fullName: 'Test Parent', phone: '9876543210', email: 'customer@test.local',
+          line1: '12 Test Street', city: 'Mumbai', state: 'MH', pincode: '400001',
+        },
+      },
+    });
+    assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
+    assert.deepEqual(checkout.data.order.items[0].attributes.map(({ key, value }) => ({ key, value })), [
+      { key: 'Color', value: 'Lavender' },
+      { key: 'Size', value: '2Y' },
+    ]);
+  } finally {
+    await req('/api/cart', { method: 'DELETE', cookie: customerCookie });
+    await req(`/api/admin/products/${created.data.product._id}`, { method: 'DELETE', cookie: adminCookie });
+  }
+});
+
 test('multi-image upload validates the entire batch and removes partial files on rejection', async () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
   const uploadsDir = path.resolve(process.cwd(), 'uploads');
@@ -421,7 +544,11 @@ test('cart, coupon, server-side pricing, checkout stock reservation and payment 
   orderId = checkout.data.order._id;
   assert.equal(checkout.data.order.grandTotal, 3402);
   assert.equal(checkout.data.order.paymentStatus, 'pending');
-  assert.match(checkout.data.order.paymentNote || '', /KYC/);
+  assert.match(checkout.data.order.paymentNote || '', /Awaiting payment confirmation/);
+  assert.equal(checkout.data.payment.provider, 'razorpay');
+  assert.equal(checkout.data.payment.amount, 340200);
+  assert.ok(checkout.data.payment.orderId);
+  assert.ok(!('keySecret' in checkout.data.payment));
 
   const variantAfter = await models.ProductVariant.findById(variantId);
   assert.equal(variantAfter.stock, 8);
@@ -630,4 +757,134 @@ test('security headers, CORS allowlist and 404 sanitization', async () => {
 
   const blocked = await req('/api/health', { headers: { Origin: 'https://evil.example.com' } });
   assert.notEqual(blocked.headers.get('access-control-allow-origin'), 'https://evil.example.com');
+});
+
+const TEST_ADDRESS = {
+  fullName: 'Test Parent', phone: '9876543210', email: 'customer@test.local',
+  line1: '12 Test Street', city: 'Mumbai', state: 'MH', pincode: '400001',
+};
+
+test('server-side checkout is idempotent and payment signature verification confirms exactly once', async () => {
+  const idempotencyKey = `idem-${randomBytes(6).toString('hex')}`;
+  await req('/api/cart/items', {
+    method: 'POST', cookie: customerCookie,
+    json: { productId, variantId, quantity: 1 },
+  });
+  const first = await req('/api/orders/checkout', {
+    method: 'POST', cookie: customerCookie,
+    json: { shippingAddress: TEST_ADDRESS, idempotencyKey, grandTotal: 1 },
+  });
+  assert.equal(first.status, 201, JSON.stringify(first.data));
+  const { order, payment: intent } = first.data;
+  assert.equal(order.grandTotal, 1890);
+  assert.equal(order.paymentStatus, 'pending');
+  assert.equal(intent.provider, 'razorpay');
+  assert.equal(intent.amount, 189000);
+  assert.equal(intent.currency, 'INR');
+  assert.equal(intent.testMode, true);
+  assert.ok(intent.orderId);
+  assert.ok(!('keySecret' in intent));
+
+  const repeat = await req('/api/orders/checkout', {
+    method: 'POST', cookie: customerCookie,
+    json: { shippingAddress: TEST_ADDRESS, idempotencyKey },
+  });
+  assert.equal(repeat.status, 200);
+  assert.equal(repeat.data.idempotent, true);
+  assert.equal(repeat.data.order._id, order._id);
+  assert.equal(repeat.data.payment.orderId, intent.orderId);
+  assert.equal(await models.Order.countDocuments({ idempotencyKey }), 1);
+
+  const paymentId = `pay_sim_${randomBytes(6).toString('hex')}`;
+  const signature = `sim_${intent.orderId}|${paymentId}`;
+  const badSig = await req('/api/orders/verify-payment', {
+    method: 'POST', cookie: customerCookie,
+    json: { orderId: order._id, paymentId, signature: 'invalid-signature' },
+  });
+  assert.equal(badSig.status, 400);
+  assert.equal((await models.Order.findById(order._id)).paymentStatus, 'pending');
+
+  const verified = await req('/api/orders/verify-payment', {
+    method: 'POST', cookie: customerCookie,
+    json: { orderId: order._id, paymentId, signature },
+  });
+  assert.equal(verified.status, 200, JSON.stringify(verified.data));
+  assert.equal(verified.data.order.paymentStatus, 'paid');
+  assert.equal(verified.data.order.fulfillmentStatus, 'confirmed');
+  const paymentDoc = await models.Payment.findById(verified.data.payment._id);
+  assert.equal(paymentDoc.providerPaymentId, paymentId);
+  assert.ok(paymentDoc.verifiedAt);
+
+  const repeatVerify = await req('/api/orders/verify-payment', {
+    method: 'POST', cookie: customerCookie,
+    json: { orderId: order._id, paymentId, signature },
+  });
+  assert.equal(repeatVerify.status, 200);
+  assert.equal(repeatVerify.data.alreadyApplied, true);
+  assert.equal((await models.Order.findById(order._id)).statusHistory.length, 2);
+});
+
+test('failed payment releases stock, retry re-reserves it, and webhook HMAC is enforced', async () => {
+  const { computeWebhookSignature } = await import('../src/services/razorpayService.js');
+  // Normalize stock after earlier checkout tests so this test starts from a known state.
+  await models.ProductVariant.updateOne({ _id: variantId }, { $set: { stock: 10 } });
+  await req('/api/cart/items', {
+    method: 'POST', cookie: customerCookie,
+    json: { productId, variantId, quantity: 1 },
+  });
+  const checkout = await req('/api/orders/checkout', {
+    method: 'POST', cookie: customerCookie,
+    json: { shippingAddress: TEST_ADDRESS },
+  });
+  assert.equal(checkout.status, 201, JSON.stringify(checkout.data));
+  const order = checkout.data.order;
+  const stockBefore = (await models.ProductVariant.findById(variantId)).stock;
+  assert.equal(stockBefore, 9);
+
+  const failed = await req('/api/orders/fail-payment', {
+    method: 'POST', cookie: customerCookie, json: { orderId: order._id },
+  });
+  assert.equal(failed.status, 200);
+  assert.equal(failed.data.order.paymentStatus, 'failed');
+  assert.equal(failed.data.order.fulfillmentStatus, 'cancelled');
+  assert.equal(failed.data.order.inventoryStatus, 'released');
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 10);
+
+  const retry = await req('/api/orders/retry-payment', {
+    method: 'POST', cookie: customerCookie, json: { orderId: order._id },
+  });
+  assert.equal(retry.status, 200, JSON.stringify(retry.data));
+  assert.equal(retry.data.order.paymentStatus, 'pending');
+  assert.notEqual(retry.data.payment.orderId, checkout.data.payment.orderId);
+  assert.equal((await models.ProductVariant.findById(variantId)).stock, 9);
+
+  const webhookEntity = {
+    id: `pay_webhook_${randomBytes(6).toString('hex')}`,
+    order_id: retry.data.payment.orderId,
+    amount: retry.data.payment.amount,
+    currency: 'INR',
+    status: 'captured',
+  };
+  const raw = JSON.stringify({
+    event: 'payment.captured',
+    payload: { payment: { entity: webhookEntity } },
+  });
+  const badSignature = await req('/api/webhooks/razorpay', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': 'deadbeef' }, body: raw,
+  });
+  assert.equal(badSignature.status, 401);
+  assert.equal((await models.Order.findById(order._id)).paymentStatus, 'pending');
+
+  const signature = computeWebhookSignature(raw);
+  const webhook = await req('/api/webhooks/razorpay', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': signature }, body: raw,
+  });
+  assert.equal(webhook.status, 200, JSON.stringify(webhook.data));
+  assert.equal(webhook.data.received, true);
+  const confirmed = await models.Order.findById(order._id);
+  assert.equal(confirmed.paymentStatus, 'paid');
+  assert.equal(confirmed.fulfillmentStatus, 'confirmed');
+  const webhookPayment = await models.Payment.findOne({ providerOrderId: retry.data.payment.orderId });
+  assert.equal(webhookPayment.providerPaymentId, webhookEntity.id);
+  await models.ProductVariant.updateOne({ _id: variantId }, { $set: { stock: 10 } });
 });

@@ -133,7 +133,7 @@ export async function listProducts(req, res) {
         displayVariant: 1,
         matchingVariants: { $map: { input: '$matchingVariants', as: 'v', in: {
           _id: '$$v._id', sku: '$$v.sku', ageGroupLabel: '$$v.ageGroupLabel', minAgeMonths: '$$v.minAgeMonths', maxAgeMonths: '$$v.maxAgeMonths',
-          price: '$$v.price', discountedPrice: '$$v.discountedPrice', stock: '$$v.stock'
+          price: '$$v.price', discountedPrice: '$$v.discountedPrice', stock: '$$v.stock', attributes: '$$v.attributes'
         } } },
         minMatchingPrice: 1, totalStock: 1
       }
@@ -156,10 +156,28 @@ export async function getProductBySlug(req, res) {
   const product = await Product.findOne({ slug, isActive: true }).populate('category');
   if (!product) throw new HttpError(404, 'Product not found');
   const variants = await ProductVariant.find({ product: product._id, isActive: true }).sort({ minAgeMonths: 1, price: 1 });
-  const reviews = await Review.find({ product: product._id, isApproved: true })
-    .populate('user', 'name')
-    .sort({ createdAt: -1 })
-    .limit(20);
+  const [reviews, ratingGroups] = await Promise.all([
+    Review.find({ product: product._id, isApproved: true })
+      .populate('user', 'name')
+      .sort({ createdAt: -1 })
+      .limit(20),
+    Review.aggregate([
+      { $match: { product: product._id, isApproved: true } },
+      { $group: { _id: '$rating', count: { $sum: 1 }, ratingTotal: { $sum: '$rating' } } },
+    ]),
+  ]);
+  const reviewCount = ratingGroups.reduce((total, group) => total + group.count, 0);
+  const ratingBreakdown = Array.from({ length: 5 }, (_, index) => {
+    const rating = index + 1;
+    return { rating, count: ratingGroups.find(group => group._id === rating)?.count || 0 };
+  });
+  const reviewSummary = {
+    count: reviewCount,
+    average: reviewCount
+      ? ratingGroups.reduce((total, group) => total + group.ratingTotal, 0) / reviewCount
+      : 0,
+    breakdown: ratingBreakdown,
+  };
   const related = await Product.find({ _id: { $ne: product._id }, category: product.category._id, isActive: true })
     .limit(4)
     .select('name slug images gender averageRating reviewCount');
@@ -168,7 +186,7 @@ export async function getProductBySlug(req, res) {
     const pricing = await getActiveAutomaticDiscountForItem({ product, variant: v });
     return { ...v.toObject(), effectivePrice: pricing.unitPrice, discountName: pricing.discountName };
   }));
-  res.json({ success: true, product, variants: variantsWithPricing, reviews, related });
+  res.json({ success: true, product, variants: variantsWithPricing, reviews, reviewSummary, related });
 }
 
 export async function getLandingContent(_req, res) {

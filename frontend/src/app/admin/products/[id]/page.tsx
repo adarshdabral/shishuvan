@@ -1,9 +1,10 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { AdminShell } from '@/components/AdminShell';
 import { api, uploadFile } from '@/lib/api';
 import { ProductImageEditor } from '@/components/admin/ProductImageEditor';
+import { VariantAttributesEditor } from '@/components/admin/VariantAttributesEditor';
 import { EmptyState, Icon, LoadingState } from '@/components/ui';
 
 export default function AdminProductDetailPage() {
@@ -14,7 +15,7 @@ export default function AdminProductDetailPage() {
   const [err, setErr] = useState('');
   const [uploading, setUploading] = useState(false);
   const [variantUploading, setVariantUploading] = useState(false);
-  const [variantForm, setVariantForm] = useState<any>({ sku:'', ageGroupLabel:'', minAgeMonths:0, maxAgeMonths:0, price:0, discountedPrice:'', stock:0, lowStockThreshold:5, imageUrl:'' });
+  const [variantForm, setVariantForm] = useState<any>({ sku:'', ageGroupLabel:'', minAgeMonths:0, maxAgeMonths:0, price:0, discountedPrice:'', stock:0, lowStockThreshold:5, imageUrl:'', attributes:[] });
 
   const load = async () => {
     const [p, c] = await Promise.all([api(`/admin/products/${params.id}`), api('/admin/categories')]);
@@ -44,7 +45,7 @@ export default function AdminProductDetailPage() {
       delete payload.imageUrl;
       await api(`/admin/products/${params.id}/variants`, { method: 'POST', json: payload });
       setMsg('Variant added.');
-      setVariantForm({ sku:'', ageGroupLabel:'', minAgeMonths:0, maxAgeMonths:0, price:0, discountedPrice:'', stock:0, lowStockThreshold:5, imageUrl:'' });
+      setVariantForm({ sku:'', ageGroupLabel:'', minAgeMonths:0, maxAgeMonths:0, price:0, discountedPrice:'', stock:0, lowStockThreshold:5, imageUrl:'', attributes:[] });
       load();
     } catch (e:any) { setErr(e.message); }
   };
@@ -63,10 +64,13 @@ export default function AdminProductDetailPage() {
   const updateVariant = async (v: any) => {
     setErr(''); setMsg('');
     try {
+      if ((v.attributes || []).some((attribute: any) => !attribute.key.trim() || !attribute.value.trim())) {
+        throw new Error('Each variant attribute needs both a name and a value.');
+      }
       await api(`/admin/variants/${v._id}`, { method: 'PUT', json: {
         sku: v.sku, ageGroupLabel: v.ageGroupLabel, minAgeMonths: Number(v.minAgeMonths), maxAgeMonths: Number(v.maxAgeMonths),
         price: Number(v.price), discountedPrice: v.discountedPrice === '' || v.discountedPrice === null ? null : Number(v.discountedPrice),
-        stock: Number(v.stock), lowStockThreshold: Number(v.lowStockThreshold), isActive: v.isActive
+        stock: Number(v.stock), lowStockThreshold: Number(v.lowStockThreshold), isActive: v.isActive, attributes: v.attributes || []
       }});
       setMsg(`Variant ${v.sku} updated.`);
       load();
@@ -125,18 +129,21 @@ export default function AdminProductDetailPage() {
               <thead><tr><th>SKU</th><th>Age label</th><th>Min mo</th><th>Max mo</th><th>Price</th><th>Discounted</th><th>Stock</th><th>Low</th><th>Active</th><th>Actions</th></tr></thead>
               <tbody>
                 {variants.map((v:any, idx:number) => (
-                  <tr key={v._id}>
-                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 110 }} value={v.sku} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, sku:e.target.value}; setData({...data, variants:nv}); }} /></td>
-                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 120 }} value={v.ageGroupLabel} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, ageGroupLabel:e.target.value}; setData({...data, variants:nv}); }} /></td>
-                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 70 }} type="number" value={v.minAgeMonths} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, minAgeMonths:e.target.value}; setData({...data, variants:nv}); }} /></td>
-                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 70 }} type="number" value={v.maxAgeMonths} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, maxAgeMonths:e.target.value}; setData({...data, variants:nv}); }} /></td>
-                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 90 }} type="number" value={v.price} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, price:e.target.value}; setData({...data, variants:nv}); }} /></td>
-                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 90 }} type="number" value={v.discountedPrice ?? ''} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, discountedPrice:e.target.value}; setData({...data, variants:nv}); }} /></td>
-                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 76 }} type="number" value={v.stock} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, stock:e.target.value}; setData({...data, variants:nv}); }} /></td>
-                    <td><input className="input" style={{ minHeight: 36, padding: '6px 9px', width: 64 }} type="number" value={v.lowStockThreshold} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, lowStockThreshold:e.target.value}; setData({...data, variants:nv}); }} /></td>
-                    <td><input type="checkbox" style={{ width: 18, height: 18, accentColor: 'var(--primary)' }} checked={!!v.isActive} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, isActive:e.target.checked}; setData({...data, variants:nv}); }} /></td>
-                    <td><div className="inline-actions" style={{ whiteSpace: 'nowrap' }}><button onClick={()=>updateVariant(v)}>Save</button><button className="danger" onClick={()=>deleteVariant(v._id)}>Delete</button></div></td>
-                  </tr>
+                  <Fragment key={v._id}>
+                    <tr>
+                      <td><input className="input" aria-label={`${v.sku} SKU`} style={{ minHeight: 36, padding: '6px 9px', width: 110 }} value={v.sku} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, sku:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                      <td><input className="input" aria-label={`${v.sku} option label`} style={{ minHeight: 36, padding: '6px 9px', width: 120 }} value={v.ageGroupLabel} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, ageGroupLabel:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                      <td><input className="input" aria-label={`${v.sku} minimum age`} style={{ minHeight: 36, padding: '6px 9px', width: 70 }} type="number" min="0" value={v.minAgeMonths} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, minAgeMonths:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                      <td><input className="input" aria-label={`${v.sku} maximum age`} style={{ minHeight: 36, padding: '6px 9px', width: 70 }} type="number" min="0" value={v.maxAgeMonths} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, maxAgeMonths:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                      <td><input className="input" aria-label={`${v.sku} price`} style={{ minHeight: 36, padding: '6px 9px', width: 90 }} type="number" min="0" step="0.01" value={v.price} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, price:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                      <td><input className="input" aria-label={`${v.sku} discounted price`} style={{ minHeight: 36, padding: '6px 9px', width: 90 }} type="number" min="0" step="0.01" value={v.discountedPrice ?? ''} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, discountedPrice:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                      <td><input className="input" aria-label={`${v.sku} stock`} style={{ minHeight: 36, padding: '6px 9px', width: 76 }} type="number" min="0" step="1" value={v.stock} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, stock:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                      <td><input className="input" aria-label={`${v.sku} low stock threshold`} style={{ minHeight: 36, padding: '6px 9px', width: 64 }} type="number" min="0" step="1" value={v.lowStockThreshold} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, lowStockThreshold:e.target.value}; setData({...data, variants:nv}); }} /></td>
+                      <td><input aria-label={`${v.sku} active`} type="checkbox" style={{ width: 18, height: 18, accentColor: 'var(--primary)' }} checked={!!v.isActive} onChange={e=>{ const nv=[...variants]; nv[idx]={...v, isActive:e.target.checked}; setData({...data, variants:nv}); }} /></td>
+                      <td><div className="inline-actions" style={{ whiteSpace: 'nowrap' }}><button type="button" onClick={()=>updateVariant(v)}>Save</button><button type="button" className="danger" onClick={()=>deleteVariant(v._id)}>Delete</button></div></td>
+                    </tr>
+                    <tr><td colSpan={10}><VariantAttributesEditor attributes={v.attributes || []} onChange={attributes => { const nv=[...variants]; nv[idx]={...v, attributes}; setData({...data, variants:nv}); }} /></td></tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -155,6 +162,7 @@ export default function AdminProductDetailPage() {
           <div><label className="label" htmlFor="av-disc">Discounted price (optional)</label><input id="av-disc" className="input" type="number" value={variantForm.discountedPrice} onChange={e=>setVariantForm({...variantForm, discountedPrice:e.target.value})} /></div>
           <div><label className="label" htmlFor="av-stock">Stock</label><input id="av-stock" className="input" type="number" value={variantForm.stock} onChange={e=>setVariantForm({...variantForm, stock:e.target.value})} required /></div>
           <div><label className="label" htmlFor="av-low">Low stock threshold</label><input id="av-low" className="input" type="number" value={variantForm.lowStockThreshold} onChange={e=>setVariantForm({...variantForm, lowStockThreshold:e.target.value})} /></div>
+          <div className="span-2"><VariantAttributesEditor attributes={variantForm.attributes} onChange={attributes=>setVariantForm({...variantForm, attributes})} /></div>
           <div className="span-2">
             <label className="label" htmlFor="av-img">Variant image (optional, upload or URL)</label>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>

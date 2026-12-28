@@ -2,6 +2,9 @@ import { defineConfig, devices } from '@playwright/test';
 
 const baseURL = process.env.E2E_BASE_URL || 'http://localhost:3000';
 const apiURL = process.env.NEXT_PUBLIC_API_URL || '/api';
+const frontendPort = new URL(baseURL).port || '3000';
+const backendPort = process.env.E2E_BACKEND_PORT || '5001';
+const backendURL = `http://localhost:${backendPort}`;
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -19,27 +22,27 @@ export default defineConfig({
   webServer: [
     {
       command: 'node ../backend/scripts/startE2EStack.js',
-      url: 'http://localhost:5001/api/health/ready',
+      url: `${backendURL}/api/health/ready`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
       env: {
         ...process.env,
-        PORT: '5001',
+        E2E_API_PORT: backendPort,
         CLIENT_URL: baseURL,
         ...(process.env.MONGODB_URI ? { MONGODB_URI: process.env.MONGODB_URI } : { E2E_DB_PORT: '27098' }),
         COOKIE_SECURE: 'false',
-        CASHFREE_ENABLED: 'false',
+        NODE_ENV: 'test',
       },
     },
     {
-      command: process.env.CI ? 'npm run start -- -p 3000' : 'npm run dev -- -p 3000',
+      command: process.env.CI ? `npm run start -- -p ${frontendPort}` : `npm run dev -- -p ${frontendPort}`,
       url: baseURL,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
       env: {
         ...process.env,
         NEXT_PUBLIC_API_URL: apiURL,
-        BACKEND_ORIGIN: process.env.BACKEND_ORIGIN || 'http://localhost:5001',
+        BACKEND_ORIGIN: process.env.BACKEND_ORIGIN || backendURL,
       },
     },
   ],

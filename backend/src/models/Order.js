@@ -6,6 +6,7 @@ const orderItemSchema = new mongoose.Schema({
   name: { type: String, required: true },
   sku: { type: String, required: true },
   ageGroupLabel: { type: String, required: true },
+  attributes: [{ key: String, value: String }],
   image: { type: String, default: '' },
   quantity: { type: Number, required: true, min: 1 },
   unitPrice: { type: Number, required: true, min: 0 },
@@ -52,12 +53,19 @@ const orderSchema = new mongoose.Schema({
   fulfillmentStatus: { type: String, enum: ['pending_payment', 'confirmed', 'processing', 'packed', 'shipped', 'out_for_delivery', 'delivered', 'cancelled', 'returned'], default: 'pending_payment', index: true },
   inventoryStatus: { type: String, enum: ['reserved', 'released', 'committed'], default: 'reserved', index: true },
   statusHistory: [statusHistorySchema],
-  paymentMethod: { type: String, default: 'cashfree' },
-  paymentProvider: { type: String, default: 'cashfree' },
-  paymentNote: { type: String, default: 'Online payment is not yet available. Cashfree integration is pending KYC approval.' },
+  paymentMethod: { type: String, default: 'razorpay' },
+  paymentProvider: { type: String, default: 'razorpay' },
+  providerOrderId: { type: String, default: '', index: true },
+  idempotencyKey: { type: String, default: null },
+  paymentNote: { type: String, default: 'Awaiting payment confirmation' },
   placedAt: { type: Date, default: Date.now },
   cancelledAt: { type: Date },
   deliveredAt: { type: Date },
 }, { timestamps: true });
+
+orderSchema.index(
+  { idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } },
+);
 
 export const Order = mongoose.model('Order', orderSchema);

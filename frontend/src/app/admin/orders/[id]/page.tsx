@@ -124,7 +124,7 @@ export default function AdminOrderDetailPage() {
               <div><p className="eyebrow">Manual reconciliation</p><h2 style={{ marginTop: 6 }}>Payment</h2></div>
             </div>
             <p className="muted" style={{ fontSize: '.85rem', marginBottom: 16 }}>
-              Current: <strong style={{ color: 'var(--ink)' }}>{order.paymentStatus}</strong>. Cashfree live capture is disabled until KYC approval. Use manual status updates only for verified reconciliation.
+              Current: <strong style={{ color: 'var(--ink)' }}>{order.paymentStatus}</strong>. Online payments are verified automatically with signed confirmation and amount checks. Use manual status updates only for bank-verified reconciliation or refunds.
             </p>
             <form onSubmit={(e) => { e.preventDefault(); updatePayment(); }} className="form-grid">
               <div>

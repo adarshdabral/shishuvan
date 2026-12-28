@@ -21,13 +21,40 @@ const imageUrlSchema = z.string().refine((value) => {
     return false;
   }
 }, 'Invalid url');
+const categoryImageSchema = z.string().max(1000).refine(
+  value => value === '' ||
+    (value.startsWith('/') && !value.startsWith('//') && !value.includes('..') && !value.includes('\\')) ||
+    imageUrlSchema.safeParse(value).success,
+  'Invalid category image URL',
+);
+
+const variantInputSchema = z.object({
+  sku: z.string().trim().min(2).transform((value) => value.toUpperCase()),
+  ageGroupLabel: z.string().trim().min(1),
+  minAgeMonths: z.number().int().min(0),
+  maxAgeMonths: z.number().int().min(0),
+  price: z.number().min(0),
+  discountedPrice: z.number().min(0).nullable().optional(),
+  stock: z.number().int().min(0).default(0),
+  lowStockThreshold: z.number().int().min(0).default(5),
+  attributes: z.array(z.object({ key: z.string().trim().min(1), value: z.string().trim().min(1) })).optional().default([]),
+  images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default('') })).optional().default([]),
+  isActive: z.boolean().optional().default(true),
+}).superRefine((variant, ctx) => {
+  if (variant.maxAgeMonths < variant.minAgeMonths) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['maxAgeMonths'], message: 'Maximum age must be greater than or equal to minimum age' });
+  }
+  if (variant.discountedPrice !== null && variant.discountedPrice !== undefined && variant.discountedPrice > variant.price) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['discountedPrice'], message: 'Discounted price cannot exceed price' });
+  }
+});
 
 export async function listCategories(_req, res) {
   const categories = await Category.find().sort({ sortOrder: 1, name: 1 });
   res.json({ success: true, categories });
 }
 export async function createCategory(req, res) {
-  const schema = z.object({ name: z.string().min(2), description: z.string().optional(), image: z.string().optional(), isActive: z.boolean().optional(), sortOrder: z.number().optional() });
+  const schema = z.object({ name: z.string().trim().min(2), description: z.string().optional(), image: categoryImageSchema.optional().default(''), isActive: z.boolean().optional(), sortOrder: z.number().optional() });
   const data = schema.parse(req.body);
   const cat = await Category.create({ ...data, slug: slugify(data.name) });
   await ActivityLog.create({ actor: req.user._id, action: 'create', entityType: 'Category', entityId: cat._id.toString(), summary: `Created category ${cat.name}` });
@@ -36,7 +63,7 @@ export async function createCategory(req, res) {
 export async function updateCategory(req, res) {
   const cat = await Category.findById(req.params.id);
   if (!cat) throw new HttpError(404, 'Category not found');
-  const schema = z.object({ name: z.string().min(2).optional(), description: z.string().optional(), image: z.string().optional(), isActive: z.boolean().optional(), sortOrder: z.number().optional() });
+  const schema = z.object({ name: z.string().trim().min(2).optional(), description: z.string().optional(), image: categoryImageSchema.optional(), isActive: z.boolean().optional(), sortOrder: z.number().optional() });
   const data = schema.parse(req.body);
   if (data.name) { cat.name = data.name; cat.slug = slugify(data.name); }
   Object.assign(cat, { ...data, name: cat.name, slug: cat.slug });
@@ -153,17 +180,37 @@ export async function createProduct(req, res) {
     tags: z.array(z.string()).optional().default([]),
     isActive: z.boolean().optional().default(true),
     isFeatured: z.boolean().optional().default(false),
+    variants: z.array(variantInputSchema).optional().default([]),
+  }).superRefine((data, ctx) => {
+    const seenSkus = new Set();
+    data.variants.forEach((variant, index) => {
+      if (seenSkus.has(variant.sku)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['variants', index, 'sku'], message: `Duplicate SKU ${variant.sku}` });
+      }
+      seenSkus.add(variant.sku);
+    });
   });
-  const data = schema.parse(req.body);
+  const { variants, ...data } = schema.parse(req.body);
   const cat = await Category.findById(data.category);
   if (!cat) throw new HttpError(400, 'Invalid category');
   const baseSlug = slugify(data.name);
   let slug = baseSlug;
   let n = 1;
   while (await Product.findOne({ slug })) { slug = `${baseSlug}-${n++}`; }
-  const product = await Product.create({ ...data, slug });
+  const created = variants.length
+    ? await withOptionalTransaction(async (session) => {
+      const options = session ? { session } : {};
+      const [product] = await Product.create([{ ...data, slug }], options);
+      const createdVariants = await ProductVariant.create(
+        variants.map((variant) => ({ ...variant, product: product._id })),
+        options
+      );
+      return { product, variants: createdVariants };
+    })
+    : { product: await Product.create({ ...data, slug }), variants: [] };
+  const { product } = created;
   await ActivityLog.create({ actor: req.user._id, action: 'create', entityType: 'Product', entityId: product._id.toString(), summary: `Created product ${product.name}` });
-  res.status(201).json({ success: true, product });
+  res.status(201).json({ success: true, product, variants: created.variants });
 }
 
 export async function updateProduct(req, res) {
@@ -211,21 +258,8 @@ export async function deleteProduct(req, res) {
 export async function createVariant(req, res) {
   const product = await Product.findById(req.params.productId);
   if (!product) throw new HttpError(404, 'Product not found');
-  const schema = z.object({
-    sku: z.string().min(2),
-    ageGroupLabel: z.string().min(1),
-    minAgeMonths: z.number().int().min(0),
-    maxAgeMonths: z.number().int().min(0),
-    price: z.number().min(0),
-    discountedPrice: z.number().min(0).nullable().optional(),
-    stock: z.number().int().min(0).default(0),
-    lowStockThreshold: z.number().int().min(0).default(5),
-    attributes: z.array(z.object({ key: z.string(), value: z.string() })).optional().default([]),
-    images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default('') })).optional().default([]),
-    isActive: z.boolean().optional().default(true),
-  });
-  const data = schema.parse(req.body);
-  const variant = await ProductVariant.create({ ...data, product: product._id, sku: data.sku.toUpperCase().trim() });
+  const data = variantInputSchema.parse(req.body);
+  const variant = await ProductVariant.create({ ...data, product: product._id });
   await ActivityLog.create({ actor: req.user._id, action: 'create', entityType: 'ProductVariant', entityId: variant._id.toString(), summary: `Created variant ${variant.sku} for ${product.name}` });
   res.status(201).json({ success: true, variant });
 }
@@ -240,7 +274,7 @@ export async function updateVariant(req, res) {
     discountedPrice: z.number().min(0).nullable().optional(),
     stock: z.number().int().min(0).optional(), // prefer inventory adjust endpoint, but allow direct edit
     lowStockThreshold: z.number().int().min(0).optional(),
-    attributes: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
+    attributes: z.array(z.object({ key: z.string().trim().min(1), value: z.string().trim().min(1) })).optional(),
     images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default('') })).optional(),
     isActive: z.boolean().optional(),
     reason: z.string().trim().min(2).max(500).optional(),

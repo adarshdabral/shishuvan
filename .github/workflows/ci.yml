@@ -25,7 +25,7 @@ jobs:
       TEST_MONGODB_URI: mongodb://127.0.0.1:27017/shishuvan_ci
       CLIENT_URL: http://localhost:3000
       COOKIE_SECURE: 'false'
-      CASHFREE_ENABLED: 'false'
+      # NODE_ENV=test uses the simulated payment adapter; no live keys needed in CI.
       NEXT_PUBLIC_API_URL: /api
       BACKEND_ORIGIN: http://localhost:5001
       E2E_BASE_URL: http://localhost:3000

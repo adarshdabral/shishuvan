@@ -47,9 +47,9 @@ Categories group related products for customers. Create categories before adding
 
 1. Open **Categories**.
 2. Under **Add category**, enter a name (required), and optionally add a description and image URL.
-3. To upload an image, choose **Upload image** and select a supported image file. The resulting image path is filled into the form.
+3. To upload an image, choose **Upload image** and select a supported image file. Review its preview; use **Remove image** to clear it.
 4. Select **Add category**.
-5. To edit an existing category, change its name, description, image, or **Active** setting in its row, then choose **Save**.
+5. To edit an existing category, change its name, description, image, or **Active** setting in its row. Preview the image, remove it if needed, then choose **Save** to publish your changes in the storefront category menu and matching homepage tile.
 6. To remove a category, choose **Delete** and confirm. A category that is still assigned to products cannot be deleted; deactivate it instead or first reassign those products.
 
 ## Managing Products
@@ -105,7 +105,7 @@ Use **Export inventory CSV** to download current SKU, product, category, price, 
 
 Fulfilment statuses include pending payment, confirmed, processing, packed, shipped, out for delivery, delivered, cancelled, and returned. Payment statuses include pending, paid, failed, refund pending, partially refunded, and refunded.
 
-The current order screen states that live Cashfree capture is disabled pending KYC approval. Only mark an order as paid after confirming the payment through the appropriate provider or bank record; an order status change is not proof of payment.
+Customer payments are processed through a server-side payment flow that verifies signatures and reconciles the captured amount before confirming an order. Failed payments automatically release reserved stock and can be retried from checkout without creating a duplicate order. Use the **Payment** section only for manual adjustments or reconciliation of independently verified payments (for example, offline transfers); an order status change is not proof of payment.
 
 ## Managing Customers
 
@@ -149,11 +149,11 @@ Sections available in the editor:
 - **FAQs**: section heading and CTA; questions and answers are managed in Content (CMS).
 - **Closing CTA**: final headline, copy, images, and calls to action.
 - **Newsletter**: heading, description, button label, and success message.
-- **Links & bar**: support links, social links, announcement-bar copy, and chat label.
+- **Links & bar**: upload, preview, replace, or remove the site logo; edit support links, social links, announcement-bar copy, and chat label. The logo is used in the storefront header/footer and admin header. If removed, the ShishuVan text mark is shown.
 
 Use the **Add**, **Remove**, and move-up/move-down controls to manage repeated entries where shown. Choose **Reload** to reload the saved version and discard unsaved edits. **Reset to defaults** resets the homepage content after a confirmation; use it carefully.
 
-For links, use a site-relative path such as `/shop`, a valid in-page anchor, or an HTTPS URL. Social links must use HTTPS. Images should be a site-relative path or an HTTPS URL. If another administrator has saved changes, reload the latest revision, review your edits, and save again.
+For links, use a site-relative path such as `/shop`, a valid in-page anchor, or an HTTPS URL. Social links must use HTTPS. Images should be a site-relative path or an HTTPS URL. Logo uploads accept raster images only; SVG files are not accepted. If another administrator has saved changes, reload the latest revision, review your edits, and save again.
 
 ## Store Settings
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { HomeContent } from '../models/Content.js';
-import { DEFAULT_HOME_CONTENT } from '../config/defaultHomeContent.js';
+import { BUSINESS_EMAIL, DEFAULT_HOME_CONTENT, WHATSAPP_NUMBER, WHATSAPP_URL } from '../config/defaultHomeContent.js';
 import { HttpError } from '../utils/httpError.js';
 
 const CACHE_TTL_MS = 30_000;
@@ -31,6 +31,7 @@ export function isSafeLink(value) {
 
 const imageUrl = text(1000).refine(isSafeImageUrl, 'Use a site-relative path or an https:// image URL');
 const optionalImageUrl = maybeText(1000).refine(v => v === '' || isSafeImageUrl(v), 'Use a site-relative path or an https:// image URL');
+const optionalLogoUrl = optionalImageUrl.refine(v => !/\.svg(?:$|[?#])/i.test(v), 'SVG logos are not accepted; upload a raster image');
 const link = text(1000).refine(isSafeLink, 'Use a site-relative path, #anchor, or https:// URL');
 const optionalLink = maybeText(1000).refine(isSafeLink, 'Use a site-relative path, #anchor, or https:// URL');
 const optionalHttps = maybeText(1000).refine(v => v === '' || isHttpsUrl(v), 'Use an https:// URL');
@@ -114,7 +115,8 @@ export const homeContentSchema = z.object({
     description: text(400), ctaLabel: text(80), successMessage: text(200),
   }).strict(),
   siteLinks: z.object({
-    whatsappUrl: optionalHttps,
+    logoUrl: optionalLogoUrl,
+    whatsappUrl: optionalHttps.refine(isOfficialWhatsappUrl, `Use the store WhatsApp link: ${WHATSAPP_URL}`),
     email: maybeText(160).refine(v => v === '' || z.string().email().safeParse(v).success, 'Invalid email address'),
     instagramUrl: optionalHttps,
     facebookUrl: optionalHttps,
@@ -137,9 +139,30 @@ function mergeDefaults(stored, defaults = DEFAULT_HOME_CONTENT) {
   return out;
 }
 
+/** Business contact details are fixed; normalize legacy CMS values on read and save. */
+function normalizeContactLinks(content) {
+  if (content?.siteLinks) {
+    content.siteLinks.email = BUSINESS_EMAIL;
+    content.siteLinks.whatsappUrl = WHATSAPP_URL;
+  }
+  return content;
+}
+
+function isOfficialWhatsappUrl(value) {
+  if (value === '' || value === WHATSAPP_URL) return true;
+  try {
+    const u = new URL(value);
+    const isWhatsAppHost = u.hostname === 'wa.me' || u.hostname === 'api.whatsapp.com' || u.hostname === 'www.whatsapp.com';
+    const phone = u.hostname === 'wa.me'
+      ? u.pathname.replace(/^\/+/, '').split('/')[0]
+      : u.searchParams.get('phone');
+    return u.protocol === 'https:' && isWhatsAppHost && phone?.replace(/\D/g, '') === WHATSAPP_NUMBER;
+  } catch { return false; }
+}
+
 export async function getHomeContentRecord() {
   const doc = await HomeContent.findOne({ key: 'home' }).lean();
-  const content = mergeDefaults(doc?.content, DEFAULT_HOME_CONTENT);
+  const content = normalizeContactLinks(mergeDefaults(doc?.content, DEFAULT_HOME_CONTENT));
   const revision = doc?.revision ?? 0;
   return { content, revision, updatedAt: doc?.updatedAt ?? null };
 }
@@ -156,6 +179,7 @@ export async function saveHomeContent(payload, expectedRevision) {
   if (!parsed.success) {
     throw new HttpError(400, 'Invalid homepage content', parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`));
   }
+  const cleanPayload = normalizeContactLinks(parsed.data);
   const doc = await HomeContent.findOne({ key: 'home' });
   const currentRevision = doc?.revision ?? 0;
   if (expectedRevision !== undefined && Number(expectedRevision) !== currentRevision) {
@@ -163,10 +187,10 @@ export async function saveHomeContent(payload, expectedRevision) {
   }
   const nextRevision = currentRevision + 1;
   const saved = doc
-    ? await HomeContent.findByIdAndUpdate(doc._id, { $set: { content: parsed.data, revision: nextRevision } }, { new: true }).lean()
-    : await HomeContent.create({ key: 'home', content: parsed.data, revision: nextRevision });
+    ? await HomeContent.findByIdAndUpdate(doc._id, { $set: { content: cleanPayload, revision: nextRevision } }, { new: true }).lean()
+    : await HomeContent.create({ key: 'home', content: cleanPayload, revision: nextRevision });
   invalidateHomeContentCache();
-  return { content: mergeDefaults(saved.content, DEFAULT_HOME_CONTENT), revision: saved.revision, updatedAt: saved.updatedAt };
+  return { content: normalizeContactLinks(mergeDefaults(saved.content, DEFAULT_HOME_CONTENT)), revision: saved.revision, updatedAt: saved.updatedAt };
 }
 
 export async function resetHomeContent() {
