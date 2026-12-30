@@ -9,25 +9,38 @@ import { HttpError } from '../utils/httpError.js';
 import { getActiveAutomaticDiscountForItem } from '../services/discountService.js';
 import { getStoreSettings, toPublicSettings } from '../services/settingsService.js';
 import { getPublicHomeContent } from '../services/homeContentService.js';
-
-function parseAgeGroup(label) {
-  // Supports formats like "0-3 months", "3-6 months", "6-12 months", "1-2 years", "2-3 years", "5+ years"
-  if (!label) return null;
-  const s = label.toLowerCase().trim();
-  const plus = s.match(/^(\d+)\+\s*years?$/);
-  if (plus) return { minAgeMonths: Number(plus[1]) * 12, maxAgeMonths: 1200 };
-  const range = s.match(/^(\d+)\s*-\s*(\d+)\s*(months?|years?)$/);
-  if (range) {
-    const a = Number(range[1]);
-    const b = Number(range[2]);
-    const unit = range[3].startsWith('year') ? 12 : 1;
-    return { minAgeMonths: a * unit, maxAgeMonths: b * unit };
-  }
-  return null;
-}
+import { AGE_GROUPS, AGE_GROUP_LABELS, AGE_GROUP_RANGES } from '../lib/ageGroups.js';
 
 function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Legacy labels like "0-3 months" map to their predefined global age group.
+const LEGACY_AGE_ALIASES = {
+  '0-3 months': '0–3M',
+  '3-6 months': '3–6M',
+  '6-9 months': '6–9M',
+  '6-12 months': '6–12M',
+  '9-12 months': '9–12M',
+  '12-18 months': '12–18M',
+  '18-24 months': '18–24M',
+  '1-2 years': '1–2Y',
+  '2-3 years': '2–3Y',
+  '3-5 years': '3–5Y',
+};
+
+function normalizeAgeGroups(value) {
+  if (!value) return [];
+  const raw = Array.isArray(value) ? value : String(value).split(',');
+  const labels = raw.map((v) => {
+    const s = String(v).trim();
+    return LEGACY_AGE_ALIASES[s.toLowerCase()] || s;
+  }).filter(Boolean);
+  return [...new Set(labels.filter((label) => AGE_GROUP_LABELS.includes(label)))];
+}
+
+function parseAgeGroup(label) {
+  return AGE_GROUP_RANGES[label] || null;
 }
 
 export async function listCategories(_req, res) {
@@ -44,7 +57,8 @@ export async function listProducts(req, res) {
   const limitNum = Math.min(50, Math.max(1, parseInt(limit, 10) || 12));
   const skip = (pageNum - 1) * limitNum;
 
-  const productMatch = { isActive: true };
+  // Inactive and archived products never appear publicly.
+  const productMatch = { isActive: true, isArchived: { $ne: true } };
   if (category) {
     if (mongoose.isValidObjectId(category)) productMatch.category = new mongoose.Types.ObjectId(category);
     else {
@@ -54,24 +68,35 @@ export async function listProducts(req, res) {
     }
   }
   if (gender && ['boys', 'girls', 'unisex'].includes(gender)) productMatch.gender = gender;
+
+  // Search by product fields OR by any variant attribute/SKU (returning the parent product once).
   if (q) {
     const rx = new RegExp(escapeRegex(String(q).trim()), 'i');
-    productMatch.$or = [{ name: rx }, { description: rx }, { shortDescription: rx }, { tags: rx }];
+    const matchingVariantProducts = await ProductVariant.distinct('product', {
+      isActive: true,
+      $or: [{ sku: rx }, { ageGroupLabel: rx }, { 'attributes.key': rx }, { 'attributes.value': rx }],
+    });
+    productMatch.$or = [
+      { name: rx }, { description: rx }, { shortDescription: rx }, { tags: rx },
+      { _id: { $in: matchingVariantProducts } },
+    ];
   }
 
   // Variant match (age/price/stock). Age filter affects which variant is shown/priced.
   const variantMatch = { isActive: true };
-  let requestedAge = null;
-  if (ageGroup) {
-    requestedAge = parseAgeGroup(String(ageGroup));
-    if (requestedAge) {
-      // overlap: variant range overlaps requested range
-      variantMatch.minAgeMonths = { $lte: requestedAge.maxAgeMonths };
-      variantMatch.maxAgeMonths = { $gte: requestedAge.minAgeMonths };
-    } else {
-      // fall back to label match
-      variantMatch.ageGroupLabel = new RegExp(`^${escapeRegex(String(ageGroup).trim())}$`, 'i');
-    }
+  const requestedAgeGroups = normalizeAgeGroups(ageGroup);
+  const rawAge = ageGroup ? (Array.isArray(ageGroup) ? ageGroup.join(',') : String(ageGroup)).trim() : '';
+  if (requestedAgeGroups.length) {
+    // Global age groups are structured product attributes; support multiple selections.
+    productMatch.ageGroups = { $in: requestedAgeGroups };
+    const ranges = requestedAgeGroups.map(parseAgeGroup).filter(Boolean);
+    if (ranges.length) variantMatch.$or = ranges.map((r) => ({
+      minAgeMonths: { $lte: r.max },
+      maxAgeMonths: { $gte: r.min },
+    }));
+  } else if (rawAge) {
+    // Unknown legacy label: fall back to an exact variant label match.
+    variantMatch.ageGroupLabel = new RegExp(`^${escapeRegex(rawAge)}$`, 'i');
   }
   if (inStock === 'true') variantMatch.stock = { $gt: 0 };
 
@@ -128,6 +153,7 @@ export async function listProducts(req, res) {
     Product.aggregate([...pipeline, { $skip: skip }, { $limit: limitNum }, {
       $project: {
         name: 1, slug: 1, shortDescription: 1, description: 1, gender: 1, images: 1, isFeatured: 1,
+        ageGroups: 1, specifications: 1,
         averageRating: 1, reviewCount: 1, totalSold: 1, createdAt: 1,
         category: { _id: '$category._id', name: '$category.name', slug: '$category.slug' },
         displayVariant: 1,
@@ -147,13 +173,17 @@ export async function listProducts(req, res) {
     total,
     page: pageNum,
     pages: Math.ceil(total / limitNum),
-    filtersApplied: { ageGroup: ageGroup || null, gender: gender || null, category: category || null }
+    filtersApplied: {
+      ageGroup: requestedAgeGroups.length ? requestedAgeGroups : (rawAge || null),
+      gender: gender || null,
+      category: category || null,
+    }
   });
 }
 
 export async function getProductBySlug(req, res) {
   const { slug } = req.params;
-  const product = await Product.findOne({ slug, isActive: true }).populate('category');
+  const product = await Product.findOne({ slug, isActive: true, isArchived: { $ne: true } }).populate('category');
   if (!product) throw new HttpError(404, 'Product not found');
   const variants = await ProductVariant.find({ product: product._id, isActive: true }).sort({ minAgeMonths: 1, price: 1 });
   const [reviews, ratingGroups] = await Promise.all([
@@ -178,7 +208,7 @@ export async function getProductBySlug(req, res) {
       : 0,
     breakdown: ratingBreakdown,
   };
-  const related = await Product.find({ _id: { $ne: product._id }, category: product.category._id, isActive: true })
+  const related = await Product.find({ _id: { $ne: product._id }, category: product.category._id, isActive: true, isArchived: { $ne: true } })
     .limit(4)
     .select('name slug images gender averageRating reviewCount');
   // attach effective pricing hint for each variant
@@ -200,7 +230,7 @@ export async function getLandingContent(_req, res) {
     }),
   ]);
   // attach display price (min variant effective) for featured products
-  const featuredWithPrice = await Promise.all(featured.filter(f => f.product).map(async (f) => {
+  const featuredWithPrice = await Promise.all(featured.filter(f => f.product && f.product.isActive && !f.product.isArchived).map(async (f) => {
     const variants = await ProductVariant.find({ product: f.product._id, isActive: true }).sort({ price: 1 });
     const first = variants[0];
     let displayPrice = null;
@@ -233,22 +263,20 @@ export async function getPublicSettings(_req, res) {
 }
 
 export async function getFilterMeta(_req, res) {
-  const [categories, ageGroups, priceAgg] = await Promise.all([
-    Category.find({ isActive: true }).sort({ name: 1 }).select('name slug'),
+  const [categories, priceAgg] = await Promise.all([
+    Category.find({ isActive: true }).sort({ sortOrder: 1, name: 1 }).select('name slug image sortOrder'),
     ProductVariant.aggregate([
       { $match: { isActive: true } },
-      { $group: { _id: { label: '$ageGroupLabel', min: '$minAgeMonths', max: '$maxAgeMonths' } } },
-      { $sort: { '_id.min': 1 } }
-    ]),
-    ProductVariant.aggregate([
-      { $match: { isActive: true } },
+      { $lookup: { from: 'products', localField: 'product', foreignField: '_id', as: 'product' } },
+      { $match: { 'product.0.isActive': true, 'product.0.isArchived': { $ne: true } } },
       { $group: { _id: null, minPrice: { $min: '$price' }, maxPrice: { $max: '$price' } } }
     ])
   ]);
   res.json({
     success: true,
     categories,
-    ageGroups: ageGroups.map((a) => ({ label: a._id.label, minAgeMonths: a._id.min, maxAgeMonths: a._id.max })),
+    ageGroups: AGE_GROUPS,
+    predefinedAgeGroups: AGE_GROUP_LABELS,
     priceRange: priceAgg[0] || { minPrice: 0, maxPrice: 0 },
     genders: ['boys', 'girls', 'unisex'],
   });

@@ -4,9 +4,15 @@ import mongoose from 'mongoose';
 import { Product } from '../models/Product.js';
 import { ProductVariant } from '../models/ProductVariant.js';
 import { Category } from '../models/Category.js';
+import { Cart } from '../models/Cart.js';
+import { FeaturedProduct } from '../models/Content.js';
+import { Order } from '../models/Order.js';
 import { InventoryMovement } from '../models/InventoryMovement.js';
 import { ActivityLog } from '../models/ActivityLog.js';
 import { Notification } from '../models/Notification.js';
+import { Review } from '../models/Review.js';
+import { AGE_GROUP_LABELS, deriveAgeGroupsFromVariants } from '../lib/ageGroups.js';
+import { recomputeProductRating } from '../services/reviewService.js';
 import { HttpError } from '../utils/httpError.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 
@@ -53,12 +59,45 @@ export async function listCategories(_req, res) {
   const categories = await Category.find().sort({ sortOrder: 1, name: 1 });
   res.json({ success: true, categories });
 }
+function normalizeSpecifications(specs = []) {
+  const seen = new Set();
+  return specs
+    .map((s) => ({ key: String(s.key || '').trim(), value: String(s.value || '').trim() }))
+    .filter((s) => {
+      if (!s.key || !s.value || seen.has(s.key.toLowerCase())) return false;
+      seen.add(s.key.toLowerCase());
+      return true;
+    })
+    .slice(0, 50);
+}
+
 export async function createCategory(req, res) {
   const schema = z.object({ name: z.string().trim().min(2), description: z.string().optional(), image: categoryImageSchema.optional().default(''), isActive: z.boolean().optional(), sortOrder: z.number().optional() });
   const data = schema.parse(req.body);
-  const cat = await Category.create({ ...data, slug: slugify(data.name) });
+  // Normalize legacy duplicate sortOrder values (e.g. all zero) before appending,
+  // so a new category never disrupts the existing display order.
+  const existing = await Category.find().sort({ sortOrder: 1, name: 1 }).select('_id');
+  const sortOrder = data.sortOrder !== undefined ? data.sortOrder : existing.length;
+  if (data.sortOrder === undefined && existing.length) {
+    await Promise.all(existing.map((c, index) => Category.findByIdAndUpdate(c._id, { sortOrder: index })));
+  }
+  const cat = await Category.create({ ...data, slug: slugify(data.name), sortOrder });
   await ActivityLog.create({ actor: req.user._id, action: 'create', entityType: 'Category', entityId: cat._id.toString(), summary: `Created category ${cat.name}` });
   res.status(201).json({ success: true, category: cat });
+}
+export async function reorderCategories(req, res) {
+  const schema = z.object({ ids: z.array(z.string().refine(mongoose.isValidObjectId, 'Invalid category ID')) });
+  const { ids } = schema.parse(req.body);
+  const uniqueIds = [...new Set(ids)];
+  const all = await Category.find().sort({ sortOrder: 1, name: 1 }).select('_id');
+  const known = new Set(all.map((c) => String(c._id)));
+  if (uniqueIds.some((id) => !known.has(id))) throw new HttpError(400, 'Unknown category ID in reorder list');
+  // Any category omitted from the list keeps its relative position after the ordered ones.
+  const ordered = [...uniqueIds, ...all.map((c) => String(c._id)).filter((id) => !uniqueIds.includes(id))];
+  await Promise.all(ordered.map((id, index) => Category.findByIdAndUpdate(id, { sortOrder: index })));
+  await ActivityLog.create({ actor: req.user._id, action: 'reorder', entityType: 'Category', entityId: 'all', summary: 'Reordered categories' });
+  const categories = await Category.find().sort({ sortOrder: 1, name: 1 });
+  res.json({ success: true, categories });
 }
 export async function updateCategory(req, res) {
   const cat = await Category.findById(req.params.id);
@@ -78,12 +117,19 @@ export async function deleteCategory(req, res) {
 }
 
 export async function listProducts(req, res) {
-  const { q, category, status, page = '1', limit = '20' } = req.query;
+  const { q, category, status, ageGroup, page = '1', limit = '20' } = req.query;
   const filter = {};
   if (q) filter.name = new RegExp(String(q).trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&'), 'i');
   if (category && mongoose.isValidObjectId(category)) filter.category = category;
-  if (status === 'active') filter.isActive = true;
-  if (status === 'inactive') filter.isActive = false;
+  if (ageGroup === '__untagged__') filter.ageGroups = { $size: 0 };
+  else if (ageGroup) {
+    const requested = String(ageGroup).split(',').map(s => s.trim()).filter(s => AGE_GROUP_LABELS.includes(s));
+    filter.ageGroups = requested.length ? { $in: requested } : [];
+  }
+  if (status === 'active') { filter.isActive = true; filter.isArchived = { $ne: true }; }
+  else if (status === 'inactive') { filter.isActive = false; filter.isArchived = { $ne: true }; }
+  else if (status === 'archived') { filter.isArchived = true; }
+  // 'all' or default: return everything (including archived) so admins can manage all stock.
   const pageNum = Math.max(1, parseInt(page,10)||1);
   const limitNum = Math.min(100, Math.max(1, parseInt(limit,10)||20));
   const [products, total] = await Promise.all([
@@ -177,8 +223,10 @@ export async function createProduct(req, res) {
     gender: z.enum(['boys','girls','unisex']).default('unisex'),
     images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default(''), isPrimary: z.boolean().optional().default(false), sortOrder: z.number().optional().default(0) })).optional().default([]),
     specifications: z.array(z.object({ key: z.string(), value: z.string() })).optional().default([]),
+    ageGroups: z.array(z.enum(AGE_GROUP_LABELS)).optional().default([]),
     tags: z.array(z.string()).optional().default([]),
     isActive: z.boolean().optional().default(true),
+    isArchived: z.boolean().optional().default(false),
     isFeatured: z.boolean().optional().default(false),
     variants: z.array(variantInputSchema).optional().default([]),
   }).superRefine((data, ctx) => {
@@ -190,7 +238,13 @@ export async function createProduct(req, res) {
       seenSkus.add(variant.sku);
     });
   });
-  const { variants, ...data } = schema.parse(req.body);
+  const { variants, ...rawData } = schema.parse(req.body);
+  const data = {
+    ...rawData,
+    specifications: normalizeSpecifications(rawData.specifications),
+    ageGroups: [...new Set(rawData.ageGroups)],
+    ageGroupSource: rawData.ageGroups.length ? 'manual' : null,
+  };
   const cat = await Category.findById(data.category);
   if (!cat) throw new HttpError(400, 'Invalid category');
   const baseSlug = slugify(data.name);
@@ -224,11 +278,21 @@ export async function updateProduct(req, res) {
     gender: z.enum(['boys','girls','unisex']).optional(),
     images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default(''), isPrimary: z.boolean().optional().default(false), sortOrder: z.number().optional().default(0) })).optional(),
     specifications: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
+    ageGroups: z.array(z.enum(AGE_GROUP_LABELS)).optional(),
     tags: z.array(z.string()).optional(),
     isActive: z.boolean().optional(),
+    isArchived: z.boolean().optional(),
     isFeatured: z.boolean().optional(),
   });
-  const data = schema.parse(req.body);
+  const rawData = schema.parse(req.body);
+  const data = {
+    ...rawData,
+    ...(rawData.specifications !== undefined ? { specifications: normalizeSpecifications(rawData.specifications) } : {}),
+    ...(rawData.ageGroups !== undefined ? {
+      ageGroups: [...new Set(rawData.ageGroups)],
+      ageGroupSource: rawData.ageGroups.length ? 'manual' : null,
+    } : {}),
+  };
   if (data.category) {
     const cat = await Category.findById(data.category);
     if (!cat) throw new HttpError(400, 'Invalid category');
@@ -248,10 +312,90 @@ export async function updateProduct(req, res) {
 export async function deleteProduct(req, res) {
   const product = await Product.findById(req.params.id);
   if (!product) throw new HttpError(404, 'Product not found');
-  await ProductVariant.deleteMany({ product: product._id });
+  // Historical order protection: never permanently delete a product referenced
+  // by an active/unsettled order, because cancellation/refund stock release needs
+  // its variants. Settled historical orders keep full item snapshots and remain
+  // untouched; archiving is the safe option for ordered catalogues.
+  const activeOrder = await Order.exists({
+    'items.product': product._id,
+    fulfillmentStatus: { $nin: ['cancelled', 'delivered', 'returned'] },
+  });
+  if (activeOrder) {
+    throw new HttpError(400, 'Cannot delete this product while it is part of an active order. Archive it instead; settled historical orders remain preserved via their snapshots.');
+  }
+  await Promise.all([
+    ProductVariant.deleteMany({ product: product._id }),
+    Review.deleteMany({ product: product._id }),
+    Cart.updateMany({}, { $pull: { items: { product: product._id } } }),
+    FeaturedProduct.deleteMany({ product: product._id }),
+  ]);
   await product.deleteOne();
   await ActivityLog.create({ actor: req.user._id, action: 'delete', entityType: 'Product', entityId: req.params.id, summary: `Deleted product ${product.name}` });
   res.json({ success: true });
+}
+
+export async function archiveProduct(req, res) {
+  const product = await Product.findById(req.params.id);
+  if (!product) throw new HttpError(404, 'Product not found');
+  product.isArchived = true;
+  product.isActive = false;
+  await product.save();
+  await ActivityLog.create({ actor: req.user._id, action: 'archive', entityType: 'Product', entityId: product._id.toString(), summary: `Archived product ${product.name}` });
+  res.json({ success: true, product });
+}
+
+export async function restoreProduct(req, res) {
+  const product = await Product.findById(req.params.id);
+  if (!product) throw new HttpError(404, 'Product not found');
+  product.isArchived = false;
+  product.isActive = true;
+  await product.save();
+  await ActivityLog.create({ actor: req.user._id, action: 'restore', entityType: 'Product', entityId: product._id.toString(), summary: `Restored product ${product.name}` });
+  res.json({ success: true, product });
+}
+
+export async function bulkUpdateProducts(req, res) {
+  const schema = z.object({
+    ids: z.array(z.string().refine(mongoose.isValidObjectId, 'Invalid product ID')).min(1).max(200),
+    action: z.enum(['set_age_groups', 'activate', 'deactivate', 'archive', 'restore']),
+    ageGroups: z.array(z.enum(AGE_GROUP_LABELS)).optional(),
+  }).superRefine((data, ctx) => {
+    if (data.action === 'set_age_groups' && !data.ageGroups) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ageGroups'], message: 'ageGroups is required for set_age_groups' });
+    }
+  });
+  const { ids, action, ageGroups } = schema.parse(req.body);
+  const uniqueIds = [...new Set(ids)];
+  const patch = {};
+  if (action === 'set_age_groups') {
+    patch.ageGroups = [...new Set(ageGroups)];
+    patch.ageGroupSource = patch.ageGroups.length ? 'manual' : null;
+  } else if (action === 'activate') { patch.isActive = true; patch.isArchived = false; }
+  else if (action === 'deactivate') { patch.isActive = false; }
+  else if (action === 'archive') { patch.isActive = false; patch.isArchived = true; }
+  else if (action === 'restore') { patch.isActive = true; patch.isArchived = false; }
+  const result = await Product.updateMany({ _id: { $in: uniqueIds } }, { $set: patch });
+  await ActivityLog.create({ actor: req.user._id, action: `bulk_${action}`, entityType: 'Product', entityId: 'bulk', summary: `Bulk ${action} on ${result.modifiedCount} product(s)` });
+  res.json({ success: true, updated: result.modifiedCount });
+}
+
+export async function rederiveAgeGroups(req, res) {
+  const products = await Product.find({ $or: [{ ageGroupSource: { $in: ['derived', null] } }, { ageGroups: { $size: 0 } }] }).select('_id');
+  const ids = products.map(p => p._id);
+  const variants = await ProductVariant.find({ product: { $in: ids }, isActive: true }).select('product minAgeMonths maxAgeMonths isActive');
+  const byProduct = new Map();
+  for (const v of variants) {
+    if (!byProduct.has(String(v.product))) byProduct.set(String(v.product), []);
+    byProduct.get(String(v.product)).push(v);
+  }
+  let updated = 0;
+  for (const p of products) {
+    const labels = deriveAgeGroupsFromVariants(byProduct.get(String(p._id)) || []);
+    await Product.updateOne({ _id: p._id }, { $set: { ageGroups: labels, ageGroupSource: labels.length ? 'derived' : null } });
+    updated++;
+  }
+  await ActivityLog.create({ actor: req.user._id, action: 'rederive_age_groups', entityType: 'Product', entityId: 'all', summary: `Derived age groups for ${updated} product(s)` });
+  res.json({ success: true, updated });
 }
 
 // Variants
@@ -400,4 +544,50 @@ export async function listInventoryMovements(req, res) {
     InventoryMovement.countDocuments(filter)
   ]);
   res.json({ success: true, movements, total, page: pageNum, pages: Math.ceil(total/limitNum) });
+}
+
+export async function listReviews(req, res) {
+  const { q, product, isApproved, page = '1', limit = '50' } = req.query;
+  const filter = {};
+  if (product && mongoose.isValidObjectId(product)) filter.product = product;
+  if (isApproved === 'true') filter.isApproved = true;
+  else if (isApproved === 'false') filter.isApproved = false;
+  if (q) {
+    const rx = new RegExp(String(q).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filter.$or = [{ title: rx }, { comment: rx }];
+  }
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+  const [reviews, total] = await Promise.all([
+    Review.find(filter)
+      .populate('user', 'name email')
+      .populate('product', 'name slug')
+      .sort({ createdAt: -1 })
+      .skip((pageNum - 1) * limitNum)
+      .limit(limitNum),
+    Review.countDocuments(filter),
+  ]);
+  res.json({ success: true, reviews, total, page: pageNum, pages: Math.ceil(total / limitNum) });
+}
+
+export async function moderateReview(req, res) {
+  const review = await Review.findById(req.params.id);
+  if (!review) throw new HttpError(404, 'Review not found');
+  const schema = z.object({ isApproved: z.boolean() });
+  const { isApproved } = schema.parse(req.body);
+  review.isApproved = isApproved;
+  await review.save();
+  await recomputeProductRating(review.product);
+  await ActivityLog.create({ actor: req.user._id, action: isApproved ? 'approve' : 'reject', entityType: 'Review', entityId: review._id.toString(), summary: `${isApproved ? 'Approved' : 'Rejected'} review for product ${review.product}` });
+  res.json({ success: true, review });
+}
+
+export async function removeReview(req, res) {
+  const review = await Review.findById(req.params.id);
+  if (!review) throw new HttpError(404, 'Review not found');
+  const productId = review.product;
+  await review.deleteOne();
+  await recomputeProductRating(productId);
+  await ActivityLog.create({ actor: req.user._id, action: 'delete', entityType: 'Review', entityId: req.params.id, summary: `Removed review ${req.params.id}` });
+  res.json({ success: true });
 }

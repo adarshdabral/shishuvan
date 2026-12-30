@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { requireAuth } from '../middleware/auth.js';
-import { register, login, me, refresh, logout, logoutAll } from '../controllers/authController.js';
+import { register, login, me, refresh, logout, logoutAll, forgotPassword, resetPassword } from '../controllers/authController.js';
 
 const router = Router();
 router.post('/register', asyncHandler(register));
@@ -10,4 +10,6 @@ router.post('/refresh', asyncHandler(refresh));
 router.post('/logout', asyncHandler(logout));
 router.get('/me', requireAuth, asyncHandler(me));
 router.post('/logout-all', requireAuth, asyncHandler(logoutAll));
+router.post('/forgot-password', asyncHandler(forgotPassword));
+router.post('/reset-password', asyncHandler(resetPassword));
 export default router;

@@ -68,6 +68,7 @@ function LoginForm() {
         <button type="submit" className="btn btn-primary btn-block" style={{ marginTop: 6 }} disabled={loading}>
           {loading ? <><span className="spinner" /> Signing in…</> : <>Sign in <Icon name="arrow" size={18} className="arr" /></>}
         </button>
+        <p style={{ marginTop: 12, textAlign: 'right' }}><Link href="/forgot-password" className="textlink" style={{ fontSize: '.84rem' }}>Forgot password?</Link></p>
       </form>
     </AuthFrame>
   );

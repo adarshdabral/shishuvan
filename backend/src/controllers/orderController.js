@@ -6,6 +6,7 @@ import { Order } from '../models/Order.js';
 import { Payment } from '../models/Payment.js';
 import { Product } from '../models/Product.js';
 import { ProductVariant } from '../models/ProductVariant.js';
+import { Review } from '../models/Review.js';
 import { InventoryMovement } from '../models/InventoryMovement.js';
 import { Notification } from '../models/Notification.js';
 import { ActivityLog } from '../models/ActivityLog.js';
@@ -14,6 +15,7 @@ import { HttpError } from '../utils/httpError.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 import { getActiveAutomaticDiscountForItem, validateCoupon } from '../services/discountService.js';
 import { getStoreSettings, resolveExtras } from '../services/settingsService.js';
+import { notifyCustomer } from '../services/notificationService.js';
 import { roundMoney, computeShipping } from '../utils/pricing.js';
 import { env } from '../config/env.js';
 import {
@@ -43,8 +45,12 @@ const addressSchema = z.object({
   line2: z.string().optional().default(''),
   city: z.string().min(2),
   state: z.string().min(2),
-  pincode: z.string().min(4),
-  country: z.string().min(2).default('India'),
+  pincode: z.string().trim().min(4).max(12).regex(/^[A-Za-z0-9 -]+$/, 'Invalid postal code'),
+  country: z.string().trim().min(2).default('India'),
+}).superRefine((addr, ctx) => {
+  if (addr.country.toLowerCase() === 'india' && !/^\d{6}$/.test(addr.pincode)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['pincode'], message: 'Indian PIN codes must be exactly 6 digits' });
+  }
 });
 
 function buildPaymentIntent(order, payment) {
@@ -192,11 +198,18 @@ async function confirmOrderPayment(order, payment, { paymentId, rawResponse }, a
   );
   if (!updatedOrder) return { order: await Order.findById(order._id), payment: updatedPayment || payment, alreadyApplied: true };
 
+  await notifyCustomer({
+    user: updatedOrder.user,
+    type: 'payment_confirmed',
+    title: `Payment confirmed for ${updatedOrder.orderNumber}`,
+    message: `Your payment for ${updatedOrder.orderNumber} has been confirmed and your order is now being prepared.`,
+    link: `/account/orders/${updatedOrder._id}`,
+  });
   await Notification.create({
     type: 'order_update',
     title: `Payment confirmed for ${updatedOrder.orderNumber}`,
     message: `Your payment for ${updatedOrder.orderNumber} has been confirmed and your order is now being prepared.`,
-    link: `/account/orders/${updatedOrder._id}`,
+    link: `/admin/orders/${updatedOrder._id}`,
     meta: { orderId: updatedOrder._id, orderNumber: updatedOrder.orderNumber },
   });
   return { order: updatedOrder, payment: updatedPayment || payment, alreadyApplied: false };
@@ -223,6 +236,13 @@ async function failOrderPayment(order, payment, reason, actorId) {
       { $set: { status: 'failed', rawResponse: { note: safeNote, at: new Date().toISOString() } } },
       { session }
     );
+  });
+  await notifyCustomer({
+    user: order.user,
+    type: 'payment_failed',
+    title: `Payment not completed for ${order.orderNumber}`,
+    message: 'No amount was captured and your reserved items have been released. You can retry payment from your bag.',
+    link: `/account/orders/${order._id}`,
   });
   await ActivityLog.create({
     actor: actorId, action: 'payment_failed', entityType: 'Order', entityId: order._id.toString(),
@@ -446,6 +466,13 @@ export async function checkout(req, res) {
     throw new HttpError(502, 'We could not start your payment. Your items have been released; please try again.');
   }
 
+  await notifyCustomer({
+    user: order.user,
+    type: 'order_placed',
+    title: `Order ${order.orderNumber} placed`,
+    message: `We received your order for ₹${order.grandTotal} and reserved your items while payment is confirmed.`,
+    link: `/account/orders/${order._id}`,
+  });
   await Notification.create({
     type: 'new_order',
     title: 'New order placed',
@@ -615,9 +642,72 @@ export async function getMyOrders(req, res) {
   res.json({ success: true, orders });
 }
 
+export async function cancelMyOrder(req, res) {
+  const schema = z.object({ reason: z.string().trim().max(500).optional().default('') });
+  const { reason } = schema.parse(req.body || {});
+  const order = await Order.findOne({ _id: req.params.id, user: req.user._id });
+  if (!order) throw new HttpError(404, 'Order not found');
+  const cancellable = ['pending_payment', 'confirmed', 'processing', 'packed'];
+  if (!cancellable.includes(order.fulfillmentStatus)) {
+    throw new HttpError(400, 'This order can no longer be cancelled online. Please contact support after delivery.');
+  }
+  await withOptionalTransaction(async (session) => {
+    const o = await Order.findById(order._id).session(session);
+    if (!o || !cancellable.includes(o.fulfillmentStatus)) throw new HttpError(409, 'Order status changed. Refresh and try again.');
+    await releaseOrderReservation(o, req.user._id, session);
+    o.fulfillmentStatus = 'cancelled';
+    o.cancelledAt = new Date();
+    if (o.paymentStatus === 'paid') o.paymentStatus = 'refund_pending';
+    o.statusHistory.push({ status: 'cancelled', note: reason || 'Cancelled by customer', actor: req.user._id, at: new Date() });
+    await o.save({ session });
+  });
+  const updated = await Order.findById(order._id);
+  await notifyCustomer({
+    user: order.user, type: 'order_cancelled',
+    title: `Order ${order.orderNumber} cancelled`,
+    message: updated.paymentStatus === 'refund_pending'
+      ? 'Your order was cancelled. A refund review has been queued for your paid order.'
+      : 'Your order was cancelled and any reserved items were released.',
+    link: `/account/orders/${order._id}`,
+  });
+  await Notification.create({ type: 'cancellation', title: `Customer cancelled ${order.orderNumber}`, message: reason || 'Cancelled by customer', link: `/admin/orders/${order._id}` });
+  res.json({ success: true, order: updated });
+}
+
+export async function requestOrderReturn(req, res) {
+  const schema = z.object({ reason: z.string().trim().min(5).max(500) });
+  const { reason } = schema.parse(req.body);
+  const order = await Order.findOne({ _id: req.params.id, user: req.user._id });
+  if (!order) throw new HttpError(404, 'Order not found');
+  if (!['shipped', 'out_for_delivery', 'delivered'].includes(order.fulfillmentStatus)) {
+    throw new HttpError(400, 'Returns can be requested only after an order is shipped or delivered.');
+  }
+  if (order.fulfillmentStatus === 'return_requested') throw new HttpError(409, 'A return is already requested for this order');
+  order.fulfillmentStatus = 'return_requested';
+  order.returnRequestedAt = new Date();
+  order.returnReason = reason;
+  order.statusHistory.push({ status: 'return_requested', note: reason, actor: req.user._id, at: new Date() });
+  await order.save();
+  await notifyCustomer({
+    user: order.user, type: 'return_requested',
+    title: `Return requested for ${order.orderNumber}`,
+    message: 'We received your return request. Our team will review it and follow up with next steps.',
+    link: `/account/orders/${order._id}`,
+  });
+  await Notification.create({ type: 'return_request', title: `Return requested: ${order.orderNumber}`, message: reason, link: `/admin/orders/${order._id}` });
+  res.json({ success: true, order });
+}
+
 export async function getMyOrderById(req, res) {
   const order = await Order.findOne({ _id: req.params.id, user: req.user._id });
   if (!order) throw new HttpError(404, 'Order not found');
-  const payment = await Payment.findOne({ order: order._id }).sort({ _id: -1 });
-  res.json({ success: true, order, payment });
+  const { Refund } = await import('../models/Refund.js');
+  const [payment, reviews, refunds] = await Promise.all([
+    Payment.findOne({ order: order._id }).sort({ _id: -1 }),
+    Review.find({ user: req.user._id, product: { $in: (order.items || []).map(i => i.product) } })
+      .populate('product', 'name slug')
+      .sort({ createdAt: -1 }),
+    Refund.find({ order: order._id }).sort({ createdAt: -1 }),
+  ]);
+  res.json({ success: true, order, payment, reviews, refunds });
 }

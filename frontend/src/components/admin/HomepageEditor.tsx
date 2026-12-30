@@ -467,6 +467,11 @@ function AdminHomeEditor({ embedded = false }: { embedded?: boolean }) {
       case 'siteLinks': return (
         <div className="form-grid cols-2">
           <ImageField label="Site logo image" value={s.siteLinks.logoUrl} onChange={logoUrl => patchSection('siteLinks', { logoUrl })} onError={setErr} disallowSvg />
+          <div className="span-2">
+            <p className="muted" style={{ fontSize: '.82rem' }}>
+              Logo size: recommended 360 × 84 px (transparent PNG/WebP, 2× for retina) for the header’s 180 × 42 px slot. JPG/PNG/WebP/GIF/AVIF up to 8 MB; SVG is not accepted.
+            </p>
+          </div>
           <LinkField label="WhatsApp URL" value={s.siteLinks.whatsappUrl} onChange={whatsappUrl => patchSection('siteLinks', { whatsappUrl })} hint="Store chat link: https://wa.me/919187702983" />
           <TextField label="Support email" value={s.siteLinks.email} onChange={email => patchSection('siteLinks', { email })} />
           <LinkField label="Instagram URL (optional)" value={s.siteLinks.instagramUrl} onChange={instagramUrl => patchSection('siteLinks', { instagramUrl })} />

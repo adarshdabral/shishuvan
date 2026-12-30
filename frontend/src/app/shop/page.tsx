@@ -18,24 +18,26 @@ function ShopInner() {
 
   const [q, setQ] = useState(search.get('q') || '');
   const [category, setCategory] = useState(search.get('category') || '');
-  const [ageGroup, setAgeGroup] = useState(search.get('ageGroup') || '');
+  const [ageGroups, setAgeGroups] = useState<string[]>(() => (search.get('ageGroup') || '').split(',').filter(Boolean));
   const [gender, setGender] = useState(search.get('gender') || '');
   const [minPrice, setMinPrice] = useState(search.get('minPrice') || '');
   const [maxPrice, setMaxPrice] = useState(search.get('maxPrice') || '');
   const [inStock, setInStock] = useState(search.get('inStock') === 'true');
   const [sort, setSort] = useState(search.get('sort') || 'featured');
+  const [page, setPage] = useState(Math.max(1, parseInt(search.get('page') || '1', 10) || 1));
 
   const qs = search.toString();
   useEffect(() => {
     const p = new URLSearchParams(qs);
     setQ(p.get('q') || '');
     setCategory(p.get('category') || '');
-    setAgeGroup(p.get('ageGroup') || '');
+    setAgeGroups((p.get('ageGroup') || '').split(',').filter(Boolean));
     setGender(p.get('gender') || '');
     setMinPrice(p.get('minPrice') || '');
     setMaxPrice(p.get('maxPrice') || '');
     setInStock(p.get('inStock') === 'true');
     setSort(p.get('sort') || 'featured');
+    setPage(Math.max(1, parseInt(p.get('page') || '1', 10) || 1));
     if (p.get('focus') === 'search') setTimeout(() => searchRef.current?.focus(), 100);
   }, [qs]);
 
@@ -47,30 +49,41 @@ function ShopInner() {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     if (category) params.set('category', category);
-    if (ageGroup) params.set('ageGroup', ageGroup);
+    if (ageGroups.length) params.set('ageGroup', ageGroups.join(','));
     if (gender) params.set('gender', gender);
     if (minPrice) params.set('minPrice', minPrice);
     if (maxPrice) params.set('maxPrice', maxPrice);
     if (inStock) params.set('inStock', 'true');
     if (sort) params.set('sort', sort);
+    params.set('page', String(page));
     api(`/catalog/products?${params.toString()}`)
       .then(res => { if (alive) setData(res); })
       .catch((e: any) => { if (alive) setFetchErr(e.message || 'Could not load products'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [q, category, ageGroup, gender, minPrice, maxPrice, inStock, sort]);
+  }, [q, category, ageGroups, gender, minPrice, maxPrice, inStock, sort, page]);
+
+  // Reset to page 1 whenever filters change (but preserve an initial ?page=2 deep link).
+  const filterKey = JSON.stringify([q, category, ageGroups, gender, minPrice, maxPrice, inStock, sort]);
+  const firstFilterRun = useRef(true);
+  useEffect(() => {
+    if (firstFilterRun.current) { firstFilterRun.current = false; return; }
+    setPage(1);
+    /* eslint-disable-next-line */
+  }, [filterKey]);
 
   // Keep the URL shareable when filters change.
   useEffect(() => {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     if (category) params.set('category', category);
-    if (ageGroup) params.set('ageGroup', ageGroup);
+    if (ageGroups.length) params.set('ageGroup', ageGroups.join(','));
     if (gender) params.set('gender', gender);
     if (minPrice) params.set('minPrice', minPrice);
     if (maxPrice) params.set('maxPrice', maxPrice);
     if (inStock) params.set('inStock', 'true');
     if (sort !== 'featured') params.set('sort', sort);
+    if (page > 1) params.set('page', String(page));
     const next = params.toString();
     const current = new URLSearchParams(qs);
     current.delete('focus');
@@ -78,7 +91,7 @@ function ShopInner() {
       router.replace(`/shop${next ? `?${next}` : ''}`, { scroll: false });
     }
     /* eslint-disable-next-line */
-  }, [q, category, ageGroup, gender, minPrice, maxPrice, inStock, sort]);
+  }, [q, category, ageGroups, gender, minPrice, maxPrice, inStock, sort, page]);
 
   useEffect(() => {
     if (!msg) return;
@@ -87,13 +100,16 @@ function ShopInner() {
   }, [msg]);
 
   const clearAll = () => {
-    setQ(''); setCategory(''); setAgeGroup(''); setGender('');
-    setMinPrice(''); setMaxPrice(''); setInStock(false); setSort('featured');
+    setQ(''); setCategory(''); setAgeGroups([]); setGender('');
+    setMinPrice(''); setMaxPrice(''); setInStock(false); setSort('featured'); setPage(1);
+  };
+  const toggleAge = (label: string) => {
+    setAgeGroups(current => current.includes(label) ? current.filter(a => a !== label) : [...current, label]);
   };
 
   const activeFilters: { label: string; clear: () => void }[] = [];
   if (q) activeFilters.push({ label: `“${q}”`, clear: () => setQ('') });
-  if (ageGroup) activeFilters.push({ label: `Age: ${ageGroup}`, clear: () => setAgeGroup('') });
+  ageGroups.forEach(label => activeFilters.push({ label: `Age: ${label}`, clear: () => toggleAge(label) }));
   if (category) activeFilters.push({ label: `Category: ${meta?.categories?.find((c: any) => c.slug === category)?.name || category}`, clear: () => setCategory('') });
   if (gender) activeFilters.push({ label: `Gender: ${gender}`, clear: () => setGender('') });
   if (minPrice || maxPrice) activeFilters.push({ label: `₹${minPrice || 0} – ₹${maxPrice || '∞'}`, clear: () => { setMinPrice(''); setMaxPrice(''); } });
@@ -105,7 +121,7 @@ function ShopInner() {
         breadcrumb={[{ label: 'Home', href: '/' }, { label: 'Shop' }]}
         eyebrow="The ShishuVan Shop"
         title="Find their perfect fit."
-        lead="Every age variant is its own purchasable option — with its own price, SKU and stock. Filter by age to see the right price instantly."
+        lead="Every age variant is its own purchasable option — with its own price, SKU and stock. Choose one or more age groups to find the right fit."
       >
         <form onSubmit={(e) => { e.preventDefault(); setLoading(true); }} className="shop-search" role="search">
           <Icon name="search" size={20} />
@@ -120,9 +136,10 @@ function ShopInner() {
         <div className="age-strip">
           <span className="age-strip-label"><Icon name="sparkle" size={16} /> Shop by age</span>
           <div className="age-strip-chips">
-            <button className={`chip soft ${!ageGroup ? 'active' : ''}`} onClick={() => setAgeGroup('')}>All ages</button>
+            <button className={`chip soft ${!ageGroups.length ? 'active' : ''}`} onClick={() => setAgeGroups([])}>All ages</button>
             {(meta?.ageGroups || []).map((a: any) => (
-              <button key={a.label} className={`chip soft ${ageGroup === a.label ? 'active' : ''}`} onClick={() => setAgeGroup(ageGroup === a.label ? '' : a.label)}>{a.label}</button>
+              <button key={a.label} type="button" aria-pressed={ageGroups.includes(a.label)}
+                className={`chip soft ${ageGroups.includes(a.label) ? 'active' : ''}`} onClick={() => toggleAge(a.label)}>{a.label}</button>
             ))}
           </div>
         </div>
@@ -167,7 +184,7 @@ function ShopInner() {
               <label className="check-row"><input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> In stock only</label>
             </div>
 
-            <div className="filter-note"><Icon name="info" size={16} /><span>Age filters match the variant’s age range and update the displayed price.</span></div>
+            <div className="filter-note"><Icon name="info" size={16} /><span>Age groups are store-wide product attributes. Select multiple stages to broaden your results.</span></div>
           </aside>
 
           <div className="catalog">
@@ -175,7 +192,7 @@ function ShopInner() {
               <div className="catalog-count">
                 <button className="btn btn-outline btn-sm mobile-filter-btn" onClick={() => setFiltersOpen(true)}><Icon name="filter" size={16} /> Filters</button>
                 <strong>{loading ? 'Finding products…' : `${data.total} product${data.total === 1 ? '' : 's'}`}</strong>
-                {ageGroup && <span className="muted">for {ageGroup}</span>}
+                {ageGroups.length > 0 && <span className="muted">for {ageGroups.join(', ')}</span>}
               </div>
               <div className="sort-wrap">
                 <label htmlFor="sort" className="muted" style={{ fontSize: '.84rem', fontWeight: 600 }}>Sort</label>
@@ -216,10 +233,17 @@ function ShopInner() {
               </div>
             ) : data.products?.length ? (
               <div className="product-grid">
-                {data.products.map((p: any) => <ProductCard key={p._id} product={p} ageGroup={ageGroup} onNotify={setMsg} />)}
+                {data.products.map((p: any) => <ProductCard key={p._id} product={p} ageGroup={ageGroups[0] || ''} onNotify={setMsg} />)}
               </div>
             ) : (
               <div className="card"><EmptyState icon="search" title="No products match those filters" description="Try widening your age range, clearing a category or adjusting the price — we’ll find something lovely." action={<button className="btn btn-primary" onClick={clearAll}>Clear all filters</button>} /></div>
+            )}
+            {(data.pages || 0) > 1 && (
+              <nav className="shop-pagination" aria-label="Catalogue pages">
+                <button type="button" className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>← Previous</button>
+                <span className="muted" style={{ fontSize: '.86rem', fontWeight: 600 }}>Page {page} of {data.pages}</span>
+                <button type="button" className="btn btn-outline btn-sm" disabled={page >= data.pages} onClick={() => setPage(p => Math.min(data.pages, p + 1))}>Next →</button>
+              </nav>
             )}
           </div>
         </div>
@@ -255,6 +279,7 @@ function ShopInner() {
         .active-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 99px; background: rgb(var(--brand-100)); color: rgb(var(--brand-700)); border: 0; font-size: .8rem; font-weight: 600; }
         .active-chip:hover { background: rgb(var(--brand-200)); }
         .product-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+        .shop-pagination { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 28px; flex-wrap: wrap; }
         .mobile-filter-btn { display: none; }
         @media (max-width: 1100px) { .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         @media (max-width: 860px) {

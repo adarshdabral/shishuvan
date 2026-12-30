@@ -118,14 +118,30 @@ export async function validateCoupon({ code, userId, items, subtotal }) {
 
 // Cheapest active coupon the customer has not unlocked yet. Used by the
 // storefront to remind them how much more to add before checkout.
-export async function getCouponNudge(subtotal) {
+export async function getCouponNudge(subtotal, items = [], userId = null) {
   const now = new Date();
   const coupons = await Coupon.find({
     isActive: true,
     minOrderValue: { $gt: roundMoney(subtotal) },
-  }).sort({ minOrderValue: 1 }).limit(8).lean();
+  }).sort({ minOrderValue: 1 }).limit(20).lean();
 
-  const candidate = coupons.find((c) => isWithinWindow(c.startsAt, c.endsAt, now));
+  let candidate = null;
+  for (const c of coupons) {
+    if (!isWithinWindow(c.startsAt, c.endsAt, now)) continue;
+    if (c.usageLimit != null && c.usedCount >= c.usageLimit) continue;
+    if (items.length && (c.applicableProducts?.length || c.applicableCategories?.length)) {
+      const matches = items.some((item) => {
+        const p = item.product;
+        return c.applicableProducts?.some((id) => String(id) === String(p?._id || p))
+          || c.applicableCategories?.some((id) => String(id) === String(p?.category?._id || p?.category));
+      });
+      if (!matches) continue;
+    }
+    if (c.perCustomerLimit != null && userId
+      && await CouponRedemption.countDocuments({ coupon: c._id, user: userId }) >= c.perCustomerLimit) continue;
+    candidate = c;
+    break;
+  }
   if (!candidate) return null;
   const minOrderValue = roundMoney(candidate.minOrderValue);
   return {

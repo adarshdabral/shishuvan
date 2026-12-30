@@ -30,7 +30,7 @@ async function buildCartResponse(cart, userId) {
       Product.findById(item.product).populate('category'),
       ProductVariant.findById(item.variant),
     ]);
-    if (!product || !variant || !product.isActive || !variant.isActive) return null;
+    if (!product || !variant || !product.isActive || product.isArchived || !variant.isActive) return null;
     if (String(variant.product) !== String(product._id)) return null;
     const pricing = await getActiveAutomaticDiscountForItem({ product, variant });
     const unitPrice = pricing.unitPrice;
@@ -87,7 +87,7 @@ async function buildCartResponse(cart, userId) {
   const shippingCharge = computeShipping(subtotal);
   const grandTotal = roundMoney(Math.max(0, subtotal - couponDiscount + shippingCharge + extras.giftWrapCharge + extras.customMessageCharge));
   const discountTotal = roundMoney(detailedItems.reduce((s, i) => s + (i.basePrice - i.unitPrice) * i.quantity, 0));
-  const couponNudge = couponCode ? null : await getCouponNudge(subtotal);
+  const couponNudge = couponCode ? null : await getCouponNudge(subtotal, detailedItems, userId);
 
   return {
     items: detailedItems,
@@ -100,6 +100,52 @@ async function buildCartResponse(cart, userId) {
     couponCode,
     couponNudge,
   };
+}
+
+// Public, read-only pricing preview for guest carts. Uses the exact same
+// buildCartResponse() calculation as authenticated carts so guest and account
+// totals never diverge (shipping, automatic discounts, coupons, extras).
+export async function quoteCart(req, res) {
+  const schema = z.object({
+    items: z.array(z.object({
+      productId: z.string().regex(/^[a-f\d]{24}$/i),
+      variantId: z.string().regex(/^[a-f\d]{24}$/i),
+      quantity: z.number().int().min(1).max(20),
+    })).max(100).default([]),
+    couponCode: z.string().max(40).optional().nullable(),
+    giftWrap: z.boolean().optional(),
+    customMessage: z.string().max(500).optional(),
+  });
+  const data = schema.parse(req.body);
+  const quantities = new Map();
+  for (const item of data.items) {
+    const key = String(item.variantId);
+    const prev = quantities.get(key);
+    if (prev && prev.productId !== String(item.productId)) throw new HttpError(400, 'A cart variant is associated with more than one product');
+    const quantity = (prev?.quantity || 0) + item.quantity;
+    if (quantity > 20) throw new HttpError(400, 'Maximum quantity per item is 20');
+    quantities.set(key, { productId: String(item.productId), quantity });
+  }
+  for (const [variantId, line] of quantities) {
+    const [product, variant] = await Promise.all([
+      Product.findById(line.productId),
+      ProductVariant.findById(variantId),
+    ]);
+    if (!product || !product.isActive || product.isArchived) throw new HttpError(404, 'A cart product is no longer available');
+    if (!variant || !variant.isActive || String(variant.product) !== String(product._id)) throw new HttpError(404, 'A cart variant is no longer available');
+    if (variant.stock < line.quantity) throw new HttpError(400, `Only ${variant.stock} unit(s) available for this variant`);
+  }
+  const settings = await getStoreSettings();
+  if (data.customMessage && data.customMessage.trim().length > settings.customMessage.maxLength) {
+    throw new HttpError(400, `Custom message must be ${settings.customMessage.maxLength} characters or fewer`);
+  }
+  const pseudoCart = {
+    items: [...quantities].map(([variantId, line]) => ({ product: line.productId, variant: variantId, quantity: line.quantity })),
+    couponCode: data.couponCode || null,
+    giftWrap: !!data.giftWrap,
+    customMessage: data.customMessage || '',
+  };
+  res.json({ success: true, cart: await buildCartResponse(pseudoCart, null) });
 }
 
 export async function getCart(req, res) {
@@ -118,7 +164,7 @@ export async function addToCart(req, res) {
     Product.findById(productId),
     ProductVariant.findById(variantId),
   ]);
-  if (!product || !product.isActive) throw new HttpError(404, 'Product not found');
+  if (!product || !product.isActive || product.isArchived) throw new HttpError(404, 'Product not found');
   if (!variant || !variant.isActive) throw new HttpError(404, 'Product variant not found');
   if (String(variant.product) !== String(product._id)) throw new HttpError(400, 'Variant does not belong to this product');
   if (variant.stock < quantity) throw new HttpError(400, `Only ${variant.stock} unit(s) available for this variant`);

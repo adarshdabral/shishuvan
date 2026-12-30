@@ -26,7 +26,9 @@ The Admin sidebar contains:
 - **Discounts & Coupons**: create and maintain automatic discounts and coupon codes.
 - **Settings**: configure gift wrap and custom-message options.
 - **Homepage Editor**: edit homepage sections and their presentation.
-- **Content (CMS)**: manage carousel entries, FAQs, testimonials, and featured products.
+- **Content (CMS)**: manage carousel entries, FAQs, testimonials, featured products, newsletter subscribers, and uploaded-asset health.
+- **Reviews**: approve, reject or remove customer reviews; product ratings update automatically.
+- **Users & Access**: provision staff/customer accounts and manage roles and active status.
 
 The breadcrumb at the top shows your location. The current section is highlighted in the sidebar. Most pages show a success or error notice after an action; read it before repeating an operation.
 
@@ -215,3 +217,37 @@ When reporting a problem, include the page, the action you took, and the visible
 - Review a CSV dry run before importing; keep a copy of the source file for operational records.
 - Treat customer information and order addresses as confidential.
 - Avoid deleting products or content unless you are certain they are no longer needed.
+
+## Global Age Groups, Specifications & Product Lifecycle
+
+- **Global age groups** are store-wide product attributes, not categories. Only these ten values are allowed: `0–3M`, `3–6M`, `6–9M`, `6–12M`, `9–12M`, `12–18M`, `18–24M`, `1–2Y`, `2–3Y`, `3–5Y`. Select multiple values when creating or editing a product; they drive customer age filters across the shop.
+- Use **Derive age groups from variants** on the Products page to populate tags from verified variant age ranges without arbitrary assignments. Derived tags are marked as `derived`; manual edits are never overwritten.
+- Select products with the row checkboxes to **Set age groups**, **Activate**, **Deactivate**, **Archive** or **Restore** in bulk. Filter by age group or choose **Untagged products** to find gaps.
+- **Specifications** are dynamic key–value entries added in the product create/edit forms and displayed on the product detail page.
+- **Archive/Restore** hides or restores a product without deleting it. **Delete** is permanent and blocked while an active order references the product; historical settled orders keep their full snapshots.
+- CSV imports support `ageGroups` (pipe-separated, e.g. `0–3M|3–6M`) and `specifications` (`Key:Value|Key:Value`). Download the updated CSV template for the exact column names.
+
+## Category Display Order & Visibility
+
+Drag category rows or use the ↑/↓ buttons to set global display order; a confirmation and **Undo** option are provided. Category position is reflected on the homepage, header menu, footer, and shop filters. Use **Visible on storefront** to hide/show a category without deleting it. New categories are appended at the end.
+
+## Promotions
+
+Coupons and automatic discounts support editing, activation/deactivation, start/end schedules, minimum order value, maximum discount, and product/category/age applicability. Use **Usage** beside a coupon to view redemptions and total discount. Deleting a promotion always asks for confirmation. Discount rules are validated and enforced server-side.
+
+## Orders, Returns & Refunds
+
+- Customers can cancel eligible orders until the packed stage and request returns after dispatch/delivery from their order page.
+- The admin status dropdown shows only valid next transitions.
+- Refunds are issued from the order page through the payment provider or as a documented offline settlement with a reference. Provider refunds require gateway confirmation; offline refunds require a settlement reference. Refund history is recorded on both customer and admin order pages.
+
+## Customer Accounts & Notifications
+
+- Customers have a persistent wishlist, saved address book, password change, in-app notification inbox, and consent-based newsletter opt-in.
+- Forgotten passwords can be reset with single-use, 30-minute tokens delivered through the configured notification webhook (or shown as a local development link when no email provider is configured).
+- Customer notifications cover order placement, payment confirmation/failure, status changes, cancellations, returns and refunds. No external email/SMS is sent unless `NOTIFICATION_WEBHOOK_URL` is configured in a non-test environment.
+- Storefront policy pages: `/policies/shipping`, `/policies/returns`, `/policies/privacy`.
+
+## Media Storage
+
+Uploaded images use `/uploads/<file>` URLs and are validated (JPEG/PNG/WebP/GIF/AVIF up to 8 MB). In production set `MEDIA_STORAGE=r2` with the R2 credentials and run `node backend/scripts/syncUploadsToR2.js` once to copy existing local uploads to persistent Cloudflare R2 storage. **Content (CMS) → Asset health** reports referenced uploads missing from local storage; storefront images use a safe fallback until repaired.

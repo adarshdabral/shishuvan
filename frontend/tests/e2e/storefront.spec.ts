@@ -146,8 +146,9 @@ test.describe('storefront routes and quality', () => {
     await expect(page).toHaveURL(/#reviews$/);
     await expect(page.locator('#reviews')).toBeInViewport();
 
+    const productUrl = page.url();
     await login(page, CUSTOMER, '/account');
-    await page.goto('/account');
+    await page.goto(productUrl);
     const rating = page.getByRole('radiogroup', { name: 'Rating' });
     await expect(rating).toBeVisible();
     const threeStars = rating.getByRole('radio', { name: '3 out of 5 stars' });
@@ -747,6 +748,8 @@ test.describe('commerce flow', () => {
   test('customer can add to cart, pay securely and confirm the order', async ({ page }) => {
     test.slow();
     await login(page, CUSTOMER, '/shop');
+    // Start from an empty bag even if an earlier test left a merged cart item.
+    await page.request.delete('/api/cart');
     await page.goto('/shop');
     const productLink = page.locator('a[href^="/product/"]').first();
     await expect(productLink).toBeVisible();
@@ -780,8 +783,17 @@ test.describe('commerce flow', () => {
     await expect(page.getByRole('dialog', { name: 'Complete your payment' })).toBeVisible({ timeout: 20000 });
     await page.getByRole('button', { name: /Complete payment/i }).click();
 
-    await expect(page.getByText('Payment confirmed')).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Payment confirmed').first()).toBeVisible({ timeout: 20000 });
     await expect(page.getByText('Your order is confirmed.')).toBeVisible();
     await expect(page.getByText('Payment received.')).toBeVisible();
+
+    // Review an item directly from the order opened in order history.
+    await page.goto('/account');
+    await page.getByRole('link', { name: /View \/ review order/ }).first().click();
+    await page.getByRole('button', { name: /Rate & review/ }).first().click();
+    await page.getByRole('radio', { name: '4 out of 5 stars' }).click();
+    await page.getByLabel('Your review').fill('Lovely quality and soft fabric.');
+    await page.getByRole('button', { name: /Submit review/ }).click();
+    await expect(page.getByText('Reviewed').first()).toBeVisible();
   });
 });

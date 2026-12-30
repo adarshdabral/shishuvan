@@ -450,6 +450,7 @@ test('product creation saves multiple priced variants and their attributes', asy
   });
 
   assert.equal(created.status, 201, JSON.stringify(created.data));
+  let checkout;
   try {
     assert.equal(created.data.variants.length, 2);
     const detail = await req(`/api/admin/products/${created.data.product._id}`, { cookie: adminCookie });
@@ -473,7 +474,7 @@ test('product creation saves multiple priced variants and their attributes', asy
       { key: 'Color', value: 'Lavender' },
       { key: 'Size', value: '2Y' },
     ]);
-    const checkout = await req('/api/orders/checkout', {
+    checkout = await req('/api/orders/checkout', {
       method: 'POST',
       cookie: customerCookie,
       json: {
@@ -490,6 +491,13 @@ test('product creation saves multiple priced variants and their attributes', asy
     ]);
   } finally {
     await req('/api/cart', { method: 'DELETE', cookie: customerCookie });
+    // Settle the test order first so product deletion protection (F-23) permits cleanup.
+    const orderId = checkout.data?.order?._id;
+    if (orderId) {
+      await req(`/api/admin/orders/${orderId}/status`, {
+        method: 'PATCH', cookie: adminCookie, json: { status: 'cancelled' },
+      });
+    }
     await req(`/api/admin/products/${created.data.product._id}`, { method: 'DELETE', cookie: adminCookie });
   }
 });

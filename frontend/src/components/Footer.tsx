@@ -1,11 +1,23 @@
 'use client';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { api } from '@/lib/api';
 import { BUSINESS_EMAIL, useSiteContent, whatsappChatUrl } from '@/lib/siteContent';
 import { Icon } from './ui';
+
+const DEFAULT_AGES = ['0–3M', '3–6M', '6–9M', '6–12M', '9–12M', '12–18M', '18–24M', '1–2Y', '2–3Y', '3–5Y'];
 
 export function Footer() {
   const { home } = useSiteContent();
   const links = home.siteLinks;
+  const [categories, setCategories] = useState<any[]>([]);
+  const [ages, setAges] = useState<string[]>(DEFAULT_AGES);
+  useEffect(() => {
+    api('/catalog/filters/meta').then((m) => {
+      if (Array.isArray(m?.ageGroups) && m.ageGroups.length) setAges(m.ageGroups.map((a: any) => a.label));
+      if (Array.isArray(m?.categories)) setCategories(m.categories);
+    }).catch(() => {});
+  }, []);
   return (
     <footer className="site-footer">
       <div className="wrap">
@@ -30,24 +42,26 @@ export function Footer() {
           <div>
             <h3 className="footer-title">Shop</h3>
             <Link href="/shop">All products</Link>
-            <Link href="/shop?category=baby-clothing">Baby Clothing</Link>
-            <Link href="/shop?category=baby-skincare">Baby Skincare</Link>
-            <Link href="/shop?category=feeding-essentials">Feeding Essentials</Link>
-            <Link href="/shop?category=baby-accessories">Accessories</Link>
+            {categories.slice(0, 6).map((c: any) => (
+              <Link key={c._id || c.slug} href={`/shop?category=${encodeURIComponent(c.slug)}`}>{c.name}</Link>
+            ))}
+            {categories.length > 6 && <Link href="/shop">Browse all categories →</Link>}
           </div>
 
           <div>
             <h3 className="footer-title">By age</h3>
-            <Link href="/shop?ageGroup=0-3%20months">0–3 months</Link>
-            <Link href="/shop?ageGroup=3-6%20months">3–6 months</Link>
-            <Link href="/shop?ageGroup=1-2%20years">1–2 years</Link>
-            <Link href="/shop?ageGroup=3-4%20years">3–4 years</Link>
-            <Link href="/#growing">All stages</Link>
+            {ages.slice(0, 6).map((label: string) => (
+              <Link key={label} href={`/shop?ageGroup=${encodeURIComponent(label)}`}>{label}</Link>
+            ))}
+            {ages.length > 6 && <Link href="/shop">See all age stages →</Link>}
           </div>
 
           <div>
             <h3 className="footer-title">Help &amp; care</h3>
             <Link href="/#faqs">FAQs</Link>
+            <Link href="/policies/shipping">Shipping &amp; delivery</Link>
+            <Link href="/policies/returns">Returns &amp; refunds</Link>
+            <Link href="/policies/privacy">Privacy policy</Link>
             <a href={whatsappChatUrl(links.whatsappUrl)} target="_blank" rel="noreferrer">Chat with us</a>
             <a href={`mailto:${BUSINESS_EMAIL}`}>{BUSINESS_EMAIL}</a>
             <Link href="/account">My account &amp; orders</Link>

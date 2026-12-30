@@ -12,6 +12,7 @@ import {
 } from 'framer-motion';
 import { Icon } from '@/components/ui';
 import { formatINR } from '@/lib/api';
+import { ProductImage } from '@/components/ProductImage';
 import { DEFAULT_HOME_CONTENT, useSiteContent, type HeadingGroup, type ShowcaseItem, type StoryChapter } from '@/lib/siteContent';
 
 type Gate = (dest: string) => void;
@@ -140,12 +141,12 @@ function StoryShot({ chapter, progress, index, count, insetX, insetRotate }: {
     <motion.div className="st-story-shot" style={{ opacity }}>
       <motion.div className="st-story-shot-img" style={{ scale, y }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={chapter.img} alt={chapter.title} loading={index === 0 ? 'eager' : 'lazy'} />
+        <ProductImage src={chapter.img} alt={chapter.title} loading={index === 0 ? 'eager' : 'lazy'} />
       </motion.div>
       {chapter.inset && (
         <motion.div className="st-story-inset" style={{ x: insetX, rotate: insetRotate }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={chapter.inset} alt={chapter.insetLabel} loading="lazy" />
+          <ProductImage src={chapter.inset} alt={chapter.insetLabel} loading="lazy" />
           {chapter.insetLabel && <span>{chapter.insetLabel}</span>}
         </motion.div>
       )}
@@ -182,7 +183,7 @@ function ShowcaseShot({ item, progress, index, count }: {
     <motion.div className="st-showcase-shot" style={{ opacity }}>
       <motion.div className="st-showcase-shot-img" style={{ scale, y }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={item.img} alt={item.name} loading={index === 0 ? 'eager' : 'lazy'} />
+        <ProductImage src={item.img} alt={item.name} loading={index === 0 ? 'eager' : 'lazy'} />
       </motion.div>
     </motion.div>
   );
@@ -253,11 +254,11 @@ export function HeroVisualLayers() {
   const layers = (motionWrap: boolean) => {
     const photo = (
       // eslint-disable-next-line @next/next/no-img-element
-      <img src={hero.image} alt={hero.imageAlt} fetchPriority="high" />
+      <ProductImage src={hero.image} alt={hero.imageAlt} fetchPriority="high" />
     );
     const inset = hero.insetImage ? (
       // eslint-disable-next-line @next/next/no-img-element
-      <img src={hero.insetImage} alt={hero.insetAlt} />
+      <ProductImage src={hero.insetImage} alt={hero.insetAlt} />
     ) : null;
     const sticker = (
       <div className="hero-sticker" aria-hidden="true">
@@ -339,7 +340,7 @@ export function BrandStory({ gate }: { gate: Gate }) {
             {chapters.map((c: StoryChapter) => (
               <article key={c.num} className="st-story-static-card">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={c.img} alt={c.title} loading="lazy" />
+                <ProductImage src={c.img} alt={c.title} loading="lazy" />
                 <div>
                   <p className="eyebrow" style={{ color: 'var(--accent)' }}>{c.eyebrow}</p>
                   <h3>{c.title}</h3>
@@ -425,7 +426,7 @@ export function ProductShowcase({ gate }: { gate: Gate }) {
             {showcaseItems.map((it, i) => (
               <article key={i} className="card st-showcase-static-card">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={it.img} alt={it.name} loading="lazy" />
+                <ProductImage src={it.img} alt={it.name} loading="lazy" />
                 <div>
                   {it.age && <span className="badge badge-brand">{it.age}</span>}
                   <h3>{it.name}</h3>
@@ -536,7 +537,7 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
         <div className="wrap st-close-static-grid">
           <div className="st-close-static-img">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={c.image} alt={c.imageAlt} loading="lazy" />
+            <ProductImage src={c.image} alt={c.imageAlt} loading="lazy" />
             {c.note && <span className="editorial">{c.note}</span>}
           </div>
           <div>
@@ -557,7 +558,7 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
           <div className="st-close-media">
             <motion.div className="st-close-media-inner" style={{ y: imgY, scale: imgScale }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={c.image} alt={c.imageAlt} loading="lazy" />
+              <ProductImage src={c.image} alt={c.imageAlt} loading="lazy" />
             </motion.div>
             {c.note && <motion.div className="st-close-note" style={{ y: noteY }}><span className="editorial">{c.note}</span></motion.div>}
           </div>

@@ -6,6 +6,7 @@ import { HttpError } from '../utils/httpError.js';
 import { signAccessToken, signRefreshToken, verifyRefreshToken, hashToken } from '../utils/tokens.js';
 import { env } from '../config/env.js';
 import { Notification } from '../models/Notification.js';
+import { PasswordResetToken } from '../models/PasswordResetToken.js';
 
 const registerSchema = z.object({
   name: z.string().min(2).max(80),
@@ -91,6 +92,63 @@ async function issueTokens(user, req, res) {
   res.cookie('accessToken', accessToken, cookieOptions(parseExpiryMs(env.jwtAccessExpiresIn)));
   res.cookie('refreshToken', refreshToken, cookieOptions(parseExpiryMs(env.jwtRefreshExpiresIn)));
   res.cookie(SESSION_HINT_COOKIE, '1', sessionHintOptions(parseExpiryMs(env.jwtRefreshExpiresIn)));
+}
+
+export async function forgotPassword(req, res) {
+  const schema = z.object({ identifier: z.string().trim().min(1).max(120) });
+  const { identifier } = schema.parse(req.body);
+  const normalized = identifier.toLowerCase();
+  const user = await User.findOne({ $or: [{ email: normalized }, { username: normalized }] });
+  let devResetToken;
+  if (user && user.isActive) {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    await PasswordResetToken.updateMany({ user: user._id, usedAt: null }, { $set: { usedAt: new Date() } });
+    await PasswordResetToken.create({
+      user: user._id, tokenHash, expiresAt: new Date(Date.now() + 30 * 60 * 1000), createdByIp: req.ip,
+    });
+    const webhookUrl = (process.env.NOTIFICATION_WEBHOOK_URL || '').trim();
+    if (webhookUrl && env.nodeEnv !== 'test') {
+      try {
+        await fetch(webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channel: 'password_reset', email: user.email, token: rawToken }),
+          signal: AbortSignal.timeout(5000),
+        });
+      } catch (error) { console.error('Password reset webhook failed:', error?.message || error); }
+    } else if (env.nodeEnv !== 'production') {
+      // Local development only: no email provider is configured, so surface the
+      // single-use token to make the recovery flow testable without exposing it in production.
+      devResetToken = rawToken;
+    }
+  }
+  res.json({
+    success: true,
+    message: 'If an account matches that email or username, a password reset link has been issued.',
+    ...(devResetToken ? { devResetToken } : {}),
+  });
+}
+
+export async function resetPassword(req, res) {
+  const schema = z.object({
+    token: z.string().min(20).max(200),
+    password: z.string().min(8).max(100),
+  });
+  const { token, password } = schema.parse(req.body);
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const record = await PasswordResetToken.findOne({ tokenHash, usedAt: null });
+  if (!record || record.expiresAt <= new Date()) throw new HttpError(400, 'This reset link is invalid or has expired');
+  const user = await User.findById(record.user).select('+password');
+  if (!user || !user.isActive) throw new HttpError(400, 'This reset link is invalid');
+  user.password = password;
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
+  await user.save();
+  record.usedAt = new Date();
+  await record.save();
+  await RefreshToken.deleteMany({ user: user._id });
+  clearAuthCookies(res);
+  res.json({ success: true, message: 'Password updated. Please sign in with your new password.' });
 }
 
 export async function register(req, res) {

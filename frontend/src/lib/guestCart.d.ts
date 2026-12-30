@@ -20,6 +20,9 @@ declare module '@/lib/guestCart.mjs' {
   export function readGuestCart(): GuestCartItem[];
   export function writeGuestCart(items: GuestCartItem[]): void;
   export function addGuestCartItem(item: GuestCartItem): GuestCartItem[];
+  export function readGuestExtras(): { giftWrap: boolean; customMessage: string };
+  export function writeGuestExtras(extras: { giftWrap?: boolean; customMessage?: string }): void;
+  export function notifyCartChange(): void;
   export function clearGuestCart(): void;
   export function mergeGuestCartIntoAccount(
     api: (path: string, options?: { method?: string; json?: unknown }) => Promise<{ cart: unknown }>

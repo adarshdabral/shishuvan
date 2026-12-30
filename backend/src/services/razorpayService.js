@@ -151,6 +151,23 @@ export async function fetchProviderPayment(paymentId, expected) {
   };
 }
 
+/** Initiate a refund for a captured payment. Never fabricates success in live mode. */
+export async function createProviderRefund({ paymentId, amountInr, reason = '' }) {
+  const amount = rupeesToPaise(amountInr);
+  if (TEST_MODE) {
+    return { id: `refund_sim_${randomBytes(8).toString('hex')}`, amount, status: 'processed', simulated: true };
+  }
+  if (!paymentId || !isRazorpayConfigured()) throw new Error('Payment credentials are not configured');
+  const data = await razorpayFetch(`/payments/${encodeURIComponent(paymentId)}/refunds`, {
+    method: 'POST',
+    body: { amount, notes: { reason: String(reason).slice(0, 200) } },
+  });
+  if (!data?.id || data.amount !== amount || !['processed', 'pending'].includes(data.status)) {
+    throw new Error('Invalid refund response from payment provider');
+  }
+  return { id: data.id, amount: data.amount, status: data.status };
+}
+
 export function paymentMatchesOrder(payment, expected) {
   return Boolean(
     payment

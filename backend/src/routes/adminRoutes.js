@@ -3,20 +3,27 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { randomBytes } from 'crypto';
+import { Category } from '../models/Category.js';
+import { AGE_GROUPS } from '../lib/ageGroups.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { dashboard } from '../controllers/adminController.js';
 import {
-  listCategories, createCategory, updateCategory, deleteCategory,
+  listCategories, createCategory, updateCategory, deleteCategory, reorderCategories,
   listProducts, getProduct, createProduct, updateProduct, deleteProduct,
-  createVariant, updateVariant, deleteVariant, listInventory, adjustInventory, listInventoryMovements
+  archiveProduct, restoreProduct, bulkUpdateProducts, rederiveAgeGroups,
+  createVariant, updateVariant, deleteVariant, listInventory, adjustInventory, listInventoryMovements,
+  listReviews, moderateReview, removeReview
 } from '../controllers/adminProductController.js';
 import {
   downloadCsvTemplate, importProductsCsv, exportInventoryCsv, importInventoryCsv
 } from '../controllers/adminCsvController.js';
 import { uploadImage, uploadImages } from '../controllers/uploadController.js';
+import { getMediaHealth } from '../controllers/adminMediaController.js';
+import { listNewsletterSubscribers } from '../controllers/newsletterController.js';
+import { listUsers, createUser, updateUser } from '../controllers/adminUsersController.js';
 import {
-  listOrders, getOrder, updateOrderStatus, updatePaymentStatus,
+  listOrders, getOrder, updateOrderStatus, updatePaymentStatus, getAllowedTransitions, createOrderRefund,
   listCustomers, getCustomer,
   listCoupons, createCoupon, updateCoupon, deleteCoupon, couponStats,
   listDiscounts, createDiscount, updateDiscount, deleteDiscount,
@@ -76,6 +83,8 @@ router.get('/dashboard', asyncHandler(dashboard));
 
 // Categories
 router.get('/categories', asyncHandler(listCategories));
+router.get('/age-groups', (_req, res) => res.json({ success: true, ageGroups: AGE_GROUPS }));
+router.post('/categories/reorder', asyncHandler(reorderCategories));
 router.post('/categories', asyncHandler(createCategory));
 router.put('/categories/:id', asyncHandler(updateCategory));
 router.delete('/categories/:id', asyncHandler(deleteCategory));
@@ -86,9 +95,18 @@ router.get('/products/:id', asyncHandler(getProduct));
 router.post('/products', asyncHandler(createProduct));
 router.put('/products/:id', asyncHandler(updateProduct));
 router.delete('/products/:id', asyncHandler(deleteProduct));
+router.post('/products/bulk', asyncHandler(bulkUpdateProducts));
+router.post('/products/derive-age-groups', asyncHandler(rederiveAgeGroups));
+router.post('/products/:id/archive', asyncHandler(archiveProduct));
+router.post('/products/:id/restore', asyncHandler(restoreProduct));
 router.post('/products/:productId/variants', asyncHandler(createVariant));
 router.put('/variants/:variantId', asyncHandler(updateVariant));
 router.delete('/variants/:variantId', asyncHandler(deleteVariant));
+
+// Product reviews moderation
+router.get('/reviews', asyncHandler(listReviews));
+router.put('/reviews/:id/moderate', asyncHandler(moderateReview));
+router.delete('/reviews/:id', asyncHandler(removeReview));
 
 // Inventory
 router.get('/inventory', asyncHandler(listInventory));
@@ -104,12 +122,15 @@ router.post('/csv/import', csvUpload.single('file'), asyncHandler(importProducts
 // Media uploads
 router.post('/uploads/image', imageUpload.single('file'), asyncHandler(uploadImage));
 router.post('/uploads/images', imageUpload.array('files', 10), asyncHandler(uploadImages));
+router.get('/media/health', asyncHandler(getMediaHealth));
 
 // Orders
 router.get('/orders', asyncHandler(listOrders));
 router.get('/orders/:id', asyncHandler(getOrder));
 router.patch('/orders/:id/status', asyncHandler(updateOrderStatus));
 router.patch('/orders/:id/payment', asyncHandler(updatePaymentStatus));
+router.get('/orders/:id/transitions', asyncHandler(getAllowedTransitions));
+router.post('/orders/:id/refunds', asyncHandler(createOrderRefund));
 
 // Customers
 router.get('/customers', asyncHandler(listCustomers));
@@ -142,6 +163,12 @@ router.delete('/cms/:type/:id', asyncHandler(deleteCms));
 // Store settings (gift wrap / custom message pricing)
 router.get('/settings', asyncHandler(getSettings));
 router.put('/settings', asyncHandler(updateSettings));
+
+// Staff & customer accounts, newsletter, media health
+router.get('/users', asyncHandler(listUsers));
+router.post('/users', asyncHandler(createUser));
+router.put('/users/:id', asyncHandler(updateUser));
+router.get('/newsletter', asyncHandler(listNewsletterSubscribers));
 
 // Notifications
 router.get('/notifications', asyncHandler(listNotifications));

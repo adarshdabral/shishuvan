@@ -6,6 +6,7 @@ import { api, formatINR } from '@/lib/api';
 import { BUSINESS_EMAIL, DEFAULT_HOME_CONTENT, useSiteContent, whatsappChatUrl, type HeadingGroup } from '@/lib/siteContent';
 import { Icon, Toast, StarRow } from '@/components/ui';
 import { ProductCard } from '@/components/ProductCard';
+import { ProductImage } from '@/components/ProductImage';
 import { BrandStory, ClosingTransition, HeroVisualLayers, ProductShowcase } from '@/components/home/Scrollytelling';
 
 const FALLBACK_PRODUCTS = [
@@ -96,7 +97,18 @@ export default function HomePage() {
     ? featured.map(f => f.product || f)
     : (products.length ? products.slice(0, 4) : FALLBACK_PRODUCTS);
   const stages = home.stages.items.length ? home.stages.items : DEFAULT_HOME_CONTENT.stages.items;
-  const categories = home.categories.items.length ? home.categories.items : DEFAULT_HOME_CONTENT.categories.items;
+  const baseCategories = home.categories.items.length ? home.categories.items : DEFAULT_HOME_CONTENT.categories.items;
+  // Homepage tiles follow the admin-controlled global category display order and hide inactive categories.
+  const categories = catalogCategories.length
+    ? baseCategories
+        .filter((c: any) => catalogCategories.some((cc: any) => cc.slug === c.slug))
+        .slice()
+        .sort((a: any, b: any) => {
+          const ia = catalogCategories.findIndex((cc: any) => cc.slug === a.slug);
+          const ib = catalogCategories.findIndex((cc: any) => cc.slug === b.slug);
+          return (ia < 0 ? Number.MAX_SAFE_INTEGER : ia) - (ib < 0 ? Number.MAX_SAFE_INTEGER : ib);
+        })
+    : baseCategories;
   const values = home.values.items.length ? home.values.items : DEFAULT_HOME_CONTENT.values.items;
   const currentStage = stages[Math.min(stage, stages.length - 1)];
   const words = home.marquee.length ? home.marquee : DEFAULT_HOME_CONTENT.marquee;
@@ -209,8 +221,7 @@ export default function HomePage() {
                     <p>{c.desc}</p>
                     <span className="bento-cta">Explore <Icon name="arrow" size={16} /></span>
                   </div>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={safeImage(catalogImage || c.img) || '/images/ref/col-newborn.webp'} alt={c.name} loading="lazy" />
+                  <ProductImage src={safeImage(catalogImage || c.img) || '/images/ref/col-newborn.webp'} alt={c.name} loading="lazy" />
                 </a>
               );
             })}
@@ -234,8 +245,7 @@ export default function HomePage() {
                 const dest = safeHref(c.ctaLink);
                 return (
                   <article key={c._id} className="highlight-card card">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={safeImage(c.imageUrl)} alt={c.title || 'Seasonal highlight'} loading="lazy" />
+                    <ProductImage src={safeImage(c.imageUrl)} alt={c.title || 'Seasonal highlight'} loading="lazy" />
                     <div className="highlight-copy">
                       {c.title && <h3>{c.title}</h3>}
                       {c.subtitle && <p className="muted">{c.subtitle}</p>}
@@ -276,8 +286,7 @@ export default function HomePage() {
                 ? <ProductCard key={p._id || i} product={p} onNotify={setToast} badge={i === 0 ? 'Bestseller' : undefined} />
                 : <div key={p._id || i} className="featured-fallback card" onClick={() => gate('/shop')} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') gate('/shop'); }}>
                     <div className="ff-img">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={safeImage(p.images?.[0]?.url)} alt={p.name} />
+                      <ProductImage src={safeImage(p.images?.[0]?.url)} alt={p.name} />
                     </div>
                     <div className="ff-body">
                       <span className="badge badge-brand">Featured</span>
@@ -366,8 +375,21 @@ export default function HomePage() {
             <h2>{home.newsletter.headingBefore}<span className="editorial">{home.newsletter.headingAccent}</span>{home.newsletter.headingAfter}</h2>
             <p className="muted">{home.newsletter.description}</p>
           </div>
-          <form onSubmit={(e) => { e.preventDefault(); setToast(home.newsletter.successMessage); (e.target as HTMLFormElement).reset(); }}>
-            <input type="email" className="input" required placeholder="Parent’s email address" aria-label="Email address" />
+          <form onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            const email = (form.elements.namedItem('email') as HTMLInputElement).value;
+            const consent = (form.elements.namedItem('consent') as HTMLInputElement).checked;
+            try {
+              const res = await api('/catalog/newsletter/subscribe', { method: 'POST', json: { email, consent } });
+              setToast(res.message || home.newsletter.successMessage);
+              form.reset();
+            } catch (err: any) { setToast(err.message || 'Could not subscribe right now'); }
+          }}>
+            <input type="email" name="email" className="input" required placeholder="Parent’s email address" aria-label="Email address" />
+            <label className="admin-check" style={{ width: '100%', fontSize: '.82rem' }}>
+              <input type="checkbox" name="consent" required /> I agree to receive ShishuVan updates by email.
+            </label>
             <button className="btn btn-primary" type="submit">{home.newsletter.ctaLabel} <Icon name="arrow" size={17} /></button>
           </form>
         </div>

@@ -1,27 +1,34 @@
 'use client';
 import { Fragment, useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { AdminShell } from '@/components/AdminShell';
 import { api, uploadFile } from '@/lib/api';
 import { ProductImageEditor } from '@/components/admin/ProductImageEditor';
 import { VariantAttributesEditor } from '@/components/admin/VariantAttributesEditor';
-import { EmptyState, Icon, LoadingState } from '@/components/ui';
+import { SpecificationsEditor } from '@/components/admin/SpecificationsEditor';
+import { AgeGroupsEditor } from '@/components/admin/AgeGroupsEditor';
+import { EmptyState, Icon, LoadingState, StatusBadge } from '@/components/ui';
 
 export default function AdminProductDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const [data, setData] = useState<any>(null);
   const [categories, setCategories] = useState<any[]>([]);
+  const [ageOptions, setAgeOptions] = useState<readonly string[]>([]);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [variantUploading, setVariantUploading] = useState(false);
   const [variantForm, setVariantForm] = useState<any>({ sku:'', ageGroupLabel:'', minAgeMonths:0, maxAgeMonths:0, price:0, discountedPrice:'', stock:0, lowStockThreshold:5, imageUrl:'', attributes:[] });
 
   const load = async () => {
-    const [p, c] = await Promise.all([api(`/admin/products/${params.id}`), api('/admin/categories')]);
+    const [p, c, a] = await Promise.all([api(`/admin/products/${params.id}`), api('/admin/categories'), api('/admin/age-groups')]);
     setData(p); setCategories(c.categories || []);
+    setAgeOptions(a.ageGroups?.map((x: any) => x.label) || []);
   };
-  useEffect(() => { load().catch((e:any)=>setErr(e.message)); /* eslint-disable-next-line */ }, [params.id]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load().catch((e:any)=>setErr(e.message)); }, [params.id]);
 
   const saveProduct = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setMsg('');
@@ -30,11 +37,37 @@ export default function AdminProductDetailPage() {
       await api(`/admin/products/${p._id}`, { method: 'PUT', json: {
         name: p.name, description: p.description, shortDescription: p.shortDescription, category: p.category?._id || p.category,
         gender: p.gender, images: (p.images || []).map((image: any, index: number) => ({ ...image, isPrimary: index === 0, sortOrder: index })),
-        isActive: p.isActive, isFeatured: p.isFeatured, specifications: p.specifications || [], tags: p.tags || []
+        isActive: p.isActive, isFeatured: p.isFeatured,
+        specifications: p.specifications || [], ageGroups: p.ageGroups || [], tags: p.tags || []
       }});
       setMsg('Product saved.');
       load();
     } catch (e:any) { setErr(e.message); }
+  };
+
+  const productAction = async (action: 'toggle' | 'archive' | 'restore' | 'delete') => {
+    setErr(''); setMsg(''); setBusy(true);
+    try {
+      const p = data.product;
+      if (action === 'toggle') {
+        const res = await api(`/admin/products/${p._id}`, { method: 'PUT', json: { isActive: !p.isActive } });
+        setMsg(res.product.isActive ? 'Product activated.' : 'Product deactivated and hidden from storefront.');
+      } else if (action === 'archive') {
+        await api(`/admin/products/${p._id}/archive`, { method: 'POST' });
+        setMsg('Product archived.');
+      } else if (action === 'restore') {
+        await api(`/admin/products/${p._id}/restore`, { method: 'POST' });
+        setMsg('Product restored and active.');
+      } else {
+        const ok = confirm(`Permanently delete "${p.name}"?\n\nThis removes its variants, reviews and cart entries. Historical orders, payments and stock movements remain intact via their snapshots. Archive instead if you only want to hide it.`);
+        if (!ok) return;
+        await api(`/admin/products/${p._id}`, { method: 'DELETE' });
+        router.push('/admin/products');
+        return;
+      }
+      await load();
+    } catch (e: any) { setErr(e.message); }
+    finally { setBusy(false); }
   };
 
   const addVariant = async (e: React.FormEvent) => {
@@ -92,6 +125,20 @@ export default function AdminProductDetailPage() {
       {msg && <p className="notice notice--success">{msg}</p>}
       {err && <p className="notice notice--error">{err}</p>}
 
+      <div className="panel" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 18 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <strong>Status:</strong>
+          {p.isArchived ? <StatusBadge value="archived" /> : <StatusBadge value={p.isActive ? 'active' : 'inactive'} />}
+        </div>
+        <div className="inline-actions" style={{ marginLeft: 'auto' }}>
+          {!p.isArchived && <button type="button" disabled={busy} onClick={() => productAction('toggle')}>{p.isActive ? 'Deactivate' : 'Activate'}</button>}
+          {p.isArchived
+            ? <button type="button" disabled={busy} onClick={() => productAction('restore')}>Restore</button>
+            : <button type="button" disabled={busy} onClick={() => productAction('archive')}>Archive</button>}
+          <button type="button" className="danger" disabled={busy} onClick={() => productAction('delete')}>Delete permanently</button>
+        </div>
+      </div>
+
       <form onSubmit={saveProduct} className="panel">
         <div className="panel-head"><div><p className="eyebrow">Product details</p><h2 style={{ marginTop: 6 }}>Core information</h2></div><Icon name="edit" size={20} /></div>
         <div className="form-grid cols-2">
@@ -108,6 +155,14 @@ export default function AdminProductDetailPage() {
           </div>
           <div className="span-2"><label className="label" htmlFor="pd-short">Short description</label><input id="pd-short" className="input" value={p.shortDescription||''} onChange={e=>setData({...data, product:{...p, shortDescription:e.target.value}})} /></div>
           <div className="span-2"><label className="label" htmlFor="pd-desc">Description</label><textarea id="pd-desc" className="textarea" value={p.description||''} onChange={e=>setData({...data, product:{...p, description:e.target.value}})} /></div>
+          <div className="span-2">
+            <AgeGroupsEditor value={p.ageGroups || []} options={ageOptions}
+              onChange={ageGroups => setData((current: any) => ({ ...current, product: { ...current.product, ageGroups } }))} />
+          </div>
+          <div className="span-2">
+            <SpecificationsEditor specifications={p.specifications || []}
+              onChange={specifications => setData((current: any) => ({ ...current, product: { ...current.product, specifications } }))} />
+          </div>
           <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'center' }}>
             <label className="admin-check"><input type="checkbox" checked={!!p.isActive} onChange={e=>setData({...data, product:{...p, isActive:e.target.checked}})} /> Active</label>
             <label className="admin-check"><input type="checkbox" checked={!!p.isFeatured} onChange={e=>setData({...data, product:{...p, isFeatured:e.target.checked}})} /> Featured</label>

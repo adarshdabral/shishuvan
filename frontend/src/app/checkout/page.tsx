@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { api, formatINR } from '@/lib/api';
 import { GiftOptions } from '@/components/GiftOptions';
 import { useAuth } from '@/lib/auth';
-import { clearGuestCart, mergeGuestCartIntoAccount, readGuestCart } from '@/lib/guestCart.mjs';
+import { clearGuestCart, mergeGuestCartIntoAccount, readGuestCart, readGuestExtras, writeGuestExtras } from '@/lib/guestCart.mjs';
 import { EmptyState, Icon, LoadingState, PageHero, StatusBadge } from '@/components/ui';
 
 const IDEMPOTENCY_KEY = 'shishuvan_checkout_idempotency';
@@ -80,6 +80,7 @@ function CheckoutInner() {
   const [addr, setAddr] = useState({
     fullName: '', phone: '', email: '', line1: '', line2: '', city: '', state: '', pincode: '', country: 'India'
   });
+  const [savedAddresses, setSavedAddresses] = useState<any[]>([]);
 
   useEffect(() => {
     const savedAddress = window.sessionStorage.getItem('shishuvan_checkout_address');
@@ -94,6 +95,10 @@ function CheckoutInner() {
     }
   }, [user]);
 
+  useEffect(() => {
+    if (user) api('/profile/me').then(r => setSavedAddresses(r.user?.addresses || [])).catch(() => {});
+  }, [user]);
+
   useEffect(() => { (async () => {
     try {
       if (user) {
@@ -104,23 +109,20 @@ function CheckoutInner() {
         if (guestItems.length) clearGuestCart();
         setCart(nextCart);
       } else {
-        const items = readGuestCart().map((item: any) => {
-          const unitPrice = item.variant.discountedPrice ?? item.variant.price;
-          return {
-            _id: item.variantId,
-            product: { _id: item.productId, ...item.product },
-            variant: { _id: item.variantId, ...item.variant },
-            quantity: item.quantity,
-            unitPrice,
-            lineTotal: unitPrice * item.quantity,
-          };
+        const guestItems = readGuestCart();
+        const extras = readGuestExtras();
+        if (!guestItems.length) { setCart(null); return; }
+        const quote = await api('/catalog/cart-quote', {
+          method: 'POST',
+          json: {
+            items: guestItems.map((item: any) => ({
+              productId: item.productId, variantId: item.variantId, quantity: item.quantity,
+            })),
+            giftWrap: extras.giftWrap,
+            customMessage: extras.customMessage,
+          },
         });
-        const subtotal = items.reduce((sum: number, item: any) => sum + item.lineTotal, 0);
-        setCart({
-          items, subtotal, discountTotal: 0, couponDiscount: 0, couponCode: null,
-          shippingCharge: 0, giftWrap: false, giftWrapCharge: 0, customMessage: '',
-          customMessageCharge: 0, grandTotal: subtotal,
-        });
+        setCart(quote.cart);
       }
     }
     catch (e: any) { setErr(e.message); }
@@ -202,6 +204,10 @@ function CheckoutInner() {
         return;
       }
       router.push('/login?next=%2Fcheckout');
+      return;
+    }
+    if (addr.country.toLowerCase() === 'india' && !/^\d{6}$/.test(addr.pincode.trim())) {
+      setErr('Indian PIN codes must be exactly 6 digits.');
       return;
     }
     setErr(''); setPlacing(true);
@@ -392,6 +398,23 @@ function CheckoutInner() {
                   </div>
                   <Icon name="truck" size={22} />
                 </div>
+                {savedAddresses.length > 0 && (
+                  <div style={{ marginBottom: 18 }}>
+                    <span className="label">Use a saved address</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {savedAddresses.map((a: any) => (
+                        <button key={a._id} type="button" className="btn btn-outline btn-sm"
+                          onClick={() => setAddr(current => ({
+                            ...current, fullName: a.fullName || current.fullName, phone: a.phone || current.phone,
+                            line1: a.line1 || '', line2: a.line2 || '', city: a.city || '',
+                            state: a.state || '', pincode: a.pincode || '', country: a.country || 'India',
+                          }))}>
+                          {a.label || 'Address'}: {a.line1}, {a.city}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="form-grid cols-2">
                   <div><label className="label" htmlFor="co-name">Full name</label><input id="co-name" className="input" value={addr.fullName} onChange={e=>setAddr({...addr, fullName:e.target.value})} required /></div>
                   <div><label className="label" htmlFor="co-email">Email</label><input id="co-email" className="input" type="email" value={addr.email} onChange={e=>setAddr({...addr, email:e.target.value})} required /></div>
@@ -401,7 +424,7 @@ function CheckoutInner() {
                   <div className="span-2"><label className="label" htmlFor="co-line2">Address line 2 (optional)</label><input id="co-line2" className="input" value={addr.line2} onChange={e=>setAddr({...addr, line2:e.target.value})} placeholder="Landmark, apartment, floor" /></div>
                   <div><label className="label" htmlFor="co-city">City</label><input id="co-city" className="input" value={addr.city} onChange={e=>setAddr({...addr, city:e.target.value})} required /></div>
                   <div><label className="label" htmlFor="co-state">State</label><input id="co-state" className="input" value={addr.state} onChange={e=>setAddr({...addr, state:e.target.value})} required /></div>
-                  <div><label className="label" htmlFor="co-pin">PIN code</label><input id="co-pin" className="input" value={addr.pincode} onChange={e=>setAddr({...addr, pincode:e.target.value})} required /></div>
+                  <div><label className="label" htmlFor="co-pin">PIN code</label><input id="co-pin" className="input" value={addr.pincode} pattern={addr.country.toLowerCase() === 'india' ? '[0-9]{6}' : undefined} title={addr.country.toLowerCase() === 'india' ? 'Enter a 6-digit Indian PIN code' : 'Enter your postal code'} onChange={e=>setAddr({...addr, pincode:e.target.value})} required /></div>
                 </div>
               </section>
 
@@ -424,7 +447,13 @@ function CheckoutInner() {
                 </div>
               </section>
 
-              {user && <GiftOptions cart={cart} onCartChange={setCart} />}
+              <GiftOptions cart={cart} guest={!user} onCartChange={(next) => {
+                if (user) setCart(next);
+                else {
+                  writeGuestExtras({ giftWrap: next.giftWrap, customMessage: next.customMessage });
+                  setCart((current: any) => ({ ...current, ...next }));
+                }
+              }} />
 
               <button type="submit" className="btn btn-primary btn-lg" disabled={placing || verifying}>
                 {placing || verifying ? <><span className="spinner" /> {verifying ? 'Confirming payment…' : 'Preparing payment…'}</> : user
@@ -458,7 +487,12 @@ function CheckoutInner() {
                 {cart.customMessageCharge > 0 && <div><span className="muted">Custom message</span><span>{formatINR(cart.customMessageCharge)}</span></div>}
               </div>
               <div className="summary-total"><span>Final payable</span><span>{formatINR(cart.grandTotal)}</span></div>
-              <p className="subtle" style={{ marginTop: 14, fontSize: '.76rem' }}>* {user ? 'Final amounts are validated on the server at checkout; payment is confirmed before your order is processed.' : 'Displayed subtotal is an estimate. Sign in to apply account pricing, coupons and delivery options; prices and stock are validated by the server before payment.'}</p>
+              <p className="subtle" style={{ marginTop: 14, fontSize: '.76rem' }}>* Prices, shipping and discounts are calculated by the server using the same rules for guests and signed-in shoppers; stock and totals are revalidated when you place the order.</p>
+              <p className="subtle" style={{ marginTop: 8, fontSize: '.76rem' }}>
+                By continuing you agree to our <Link href="/policies/shipping">Shipping</Link>,{' '}
+                <Link href="/policies/returns">Returns &amp; refunds</Link> and{' '}
+                <Link href="/policies/privacy">Privacy</Link> policies.
+              </p>
             </aside>
           </form>
         )}

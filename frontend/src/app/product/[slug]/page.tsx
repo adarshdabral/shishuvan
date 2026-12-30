@@ -4,8 +4,9 @@ import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { api, formatINR } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { addGuestCartItem } from '@/lib/guestCart.mjs';
+import { setCartQuantity, useCartEntries } from '@/lib/cartSync';
 import { ProductCard } from '@/components/ProductCard';
+import { ProductImage } from '@/components/ProductImage';
 import { EmptyState, Icon, LoadingState, StarRow, Toast } from '@/components/ui';
 
 export default function ProductPage() {
@@ -14,6 +15,7 @@ export default function ProductPage() {
 
 function ProductInner() {
   const { user } = useAuth();
+  const entries = useCartEntries();
   const params = useParams<{ slug: string }>();
   const search = useSearchParams();
   const [data, setData] = useState<any>(null);
@@ -25,6 +27,11 @@ function ProductInner() {
   const [toast, setToast] = useState('');
   const [err, setErr] = useState('');
   const [tab, setTab] = useState<'details' | 'specs'>('details');
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewTitle, setReviewTitle] = useState('');
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewMsg, setReviewMsg] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -70,35 +77,55 @@ function ProductInner() {
   const hasDiscount = selected?.discountedPrice != null && selected.discountedPrice < selected.price;
   const savePct = hasDiscount ? Math.round(((selected.price - selected.discountedPrice) / selected.price) * 100) : 0;
 
-  const addToCart = async () => {
+  const cartQty = selected
+    ? (entries.find((e) => e.productId === String(product._id) && e.variantId === String(selected._id))?.quantity || 0)
+    : 0;
+
+  const cartItem = () => ({
+    productId: String(product._id),
+    variantId: String(selected._id),
+    product: {
+      name: product.name,
+      slug: product.slug,
+      image: selected.images?.[0]?.url || product.images?.[0]?.url || '',
+    },
+    variant: {
+      sku: selected.sku,
+      ageGroupLabel: selected.ageGroupLabel,
+      attributes: selected.attributes || [],
+      stock: selected.stock,
+      price: selected.price,
+      discountedPrice: selected.discountedPrice,
+    },
+  });
+
+  const changeCartQty = async (quantity: number) => {
+    if (!selected || adding) return;
     setErr(''); setAdding(true);
     try {
-      if (user) {
-        await api('/cart/items', { method: 'POST', json: { productId: product._id, variantId: selected._id, quantity: qty } });
-      } else {
-        addGuestCartItem({
-          productId: product._id,
-          variantId: selected._id,
-          quantity: qty,
-          product: {
-            name: product.name,
-            slug: product.slug,
-            image: selected.images?.[0]?.url || product.images?.[0]?.url || '',
-          },
-          variant: {
-            sku: selected.sku,
-            ageGroupLabel: selected.ageGroupLabel,
-            attributes: selected.attributes || [],
-            stock: selected.stock,
-            price: selected.price,
-            discountedPrice: selected.discountedPrice,
-          },
-        });
-      }
-      setToast(`${product.name} (${selected.ageGroupLabel}) added to your bag`);
+      await setCartQuantity(user, cartItem(), quantity);
+      setToast(quantity > 0
+        ? `${product.name} (${selected.ageGroupLabel}) added to your bag`
+        : `${product.name} removed from your bag`);
     } catch (e: any) {
-      setErr(e.message || 'Could not add to cart');
+      setErr(e.message || 'Could not update your bag');
     } finally { setAdding(false); }
+  };
+
+  const submitReview = async (e: React.FormEvent) => {
+    e.preventDefault(); setReviewMsg(''); setErr(''); setReviewBusy(true);
+    try {
+      const res = await api('/profile/reviews', {
+        method: 'POST',
+        json: { productId: product._id, rating: reviewRating, title: reviewTitle, comment: reviewComment },
+      });
+      setReviewMsg(res.message || 'Review submitted.');
+      setReviewTitle(''); setReviewComment(''); setReviewRating(5);
+      const refreshed = await api(`/catalog/products/${params.slug}`);
+      setData(refreshed);
+    } catch (error: any) {
+      setReviewMsg(error.message || 'Could not submit review');
+    } finally { setReviewBusy(false); }
   };
 
   return (
@@ -112,8 +139,7 @@ function ProductInner() {
       <div className="pdp-grid">
         <div className="gallery">
           <div className="gallery-main">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={img} alt={product.name} />
+            <ProductImage src={img} alt={product.name} />
             {hasDiscount && <span className="badge badge-blush">Save {savePct}%</span>}
             {product.isFeatured && <span className="badge badge-brand">Featured</span>}
           </div>
@@ -122,8 +148,7 @@ function ProductInner() {
               {gallery.map((im: any, i: number) => (
                 <button key={i} className={`thumb ${activeImage === i ? 'active' : ''}`} aria-label={`View image ${i + 1}`} aria-pressed={activeImage === i}
                   onClick={() => setActiveImage(i)}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={im.url} alt={im.alt || product.name} />
+                  <ProductImage src={im.url} alt={im.alt || product.name} />
                 </button>
               ))}
             </div>
@@ -133,6 +158,14 @@ function ProductInner() {
         <div className="pdp-info">
           <p className="eyebrow">{product.category?.name || 'Babycare'}</p>
           <h1>{product.name}</h1>
+          {product.ageGroups?.length > 0 && (
+            <div className="pdp-age-groups" aria-label="Global age groups">
+              <span className="muted" style={{ fontSize: '.78rem', fontWeight: 600 }}>Age stages:</span>
+              {product.ageGroups.map((label: string) => (
+                <Link key={label} href={`/shop?ageGroup=${encodeURIComponent(label)}`} className="age-chip selected">{label}</Link>
+              ))}
+            </div>
+          )}
           <a className="pdp-rating" href="#reviews" aria-label={`Read ${reviewSummary?.count || 0} product reviews`}>
             <StarRow rating={Math.round(reviewSummary?.average || 0)} />
             <span>{reviewSummary?.count ? `${reviewSummary.average.toFixed(1)} · ${reviewSummary.count} review${reviewSummary.count === 1 ? '' : 's'}` : 'No reviews yet'} <span aria-hidden="true">· Read reviews</span></span>
@@ -172,14 +205,29 @@ function ProductInner() {
           </div>
 
           <div className="buy-row">
-            <div className="qty-stepper">
-              <button aria-label="Decrease quantity" onClick={() => setQty(n => Math.max(1, n - 1))}><Icon name="minus" size={16} /></button>
-              <span aria-live="polite">{qty}</span>
-              <button aria-label="Increase quantity" onClick={() => setQty(n => Math.min(Math.min(20, selected?.stock || 20), n + 1))}><Icon name="plus" size={16} /></button>
-            </div>
-            <button className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={addToCart} disabled={!selected || selected.stock <= 0 || adding}>
-              {adding ? <><span className="spinner" /> Adding…</> : selected?.stock > 0 ? <><Icon name="bag" size={18} /> Add to bag <span className="arr">→</span></> : 'Out of stock'}
-            </button>
+            {cartQty > 0 ? (
+              <>
+                <div className="qty-stepper in-cart" aria-label={`Quantity of ${product.name} in bag`}>
+                  <button type="button" aria-label="Decrease quantity" disabled={adding} onClick={() => changeCartQty(cartQty - 1)}><Icon name="minus" size={16} /></button>
+                  <span aria-live="polite">{cartQty}</span>
+                  <button type="button" aria-label="Increase quantity" disabled={adding || cartQty >= 20 || cartQty >= (selected?.stock || 0)} onClick={() => changeCartQty(cartQty + 1)}><Icon name="plus" size={16} /></button>
+                </div>
+                <Link href="/cart" className="btn btn-primary btn-lg" style={{ flex: 1 }}>
+                  <Icon name="bag" size={18} /> View bag <span className="arr">→</span>
+                </Link>
+              </>
+            ) : (
+              <>
+                <div className="qty-stepper">
+                  <button type="button" aria-label="Decrease quantity" onClick={() => setQty(n => Math.max(1, n - 1))}><Icon name="minus" size={16} /></button>
+                  <span aria-live="polite">{qty}</span>
+                  <button type="button" aria-label="Increase quantity" onClick={() => setQty(n => Math.min(Math.min(20, selected?.stock || 20), n + 1))}><Icon name="plus" size={16} /></button>
+                </div>
+                <button className="btn btn-primary btn-lg" style={{ flex: 1 }} onClick={() => changeCartQty(qty)} disabled={!selected || selected.stock <= 0 || adding}>
+                  {adding ? <><span className="spinner" /> Adding…</> : selected?.stock > 0 ? <><Icon name="bag" size={18} /> Add to bag <span className="arr">→</span></> : 'Out of stock'}
+                </button>
+              </>
+            )}
           </div>
           {toast && <div className="notice notice--success" style={{ marginTop: 14 }}><Icon name="check" size={17} /> {toast} <Link href="/cart" className="textlink" style={{ marginLeft: 'auto' }}>View bag</Link></div>}
           {err && <div className="notice notice--error" style={{ marginTop: 14 }}>{err}</div>}
@@ -244,14 +292,44 @@ function ProductInner() {
             ))}
           </div>
         ) : (
-          <div className="card"><EmptyState icon="star" title="No reviews yet" description="Purchased this product? Share your thoughts from your account to help other parents." action={<Link href="/account" className="btn btn-outline">Write a review</Link>} /></div>
+          <div className="card"><EmptyState icon="star" title="No reviews yet" description="Tried this product? Be the first to share your experience with other parents." /></div>
         )}
-        {reviews?.length > 0 && (
-          <div className="review-submit-prompt">
-            <p className="muted">Tried this product? Your experience can help another parent.</p>
-            <Link href="/account" className="btn btn-outline">Write a review <Icon name="arrow" size={16} /></Link>
+        <div className="review-submit-prompt card">
+          <div>
+            <p className="eyebrow">Review this product</p>
+            <p className="muted" style={{ fontSize: '.88rem', marginTop: 4 }}>Your rating is specific to {product.name}. Verified purchases publish immediately; other reviews appear after moderation. You can track approval status in My account.</p>
           </div>
-        )}
+          {reviewMsg && <p className="notice notice--success" style={{ marginTop: 10 }}>{reviewMsg}</p>}
+          {user ? (
+            <form onSubmit={submitReview} className="review-form">
+              <div className="review-rating-stars" role="radiogroup" aria-label="Rating" aria-labelledby="pdp-rating-label"
+                onKeyDown={event => {
+                  const keys: Record<string, number> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -5, End: 5 };
+                  const change = keys[event.key];
+                  if (change === undefined) return;
+                  event.preventDefault();
+                  const next = Math.max(1, Math.min(5, change === -5 ? 1 : change === 5 ? 5 : reviewRating + change));
+                  setReviewRating(next);
+                  event.currentTarget.querySelector<HTMLButtonElement>(`[data-rating="${next}"]`)?.focus();
+                }}>
+                <span id="pdp-rating-label" className="label" style={{ width: '100%', marginBottom: 2 }}>Your rating</span>
+                {[1, 2, 3, 4, 5].map(rating => (
+                  <button key={rating} data-rating={rating} type="button" role="radio" aria-checked={reviewRating === rating}
+                    aria-label={`${rating} out of 5 stars`} tabIndex={reviewRating === rating ? 0 : -1}
+                    onClick={() => setReviewRating(rating)} className={rating <= reviewRating ? 'selected' : ''}>
+                    <Icon name="star" size={22} fill={rating <= reviewRating} />
+                  </button>
+                ))}
+                <span className="review-rating-value" aria-live="polite" style={{ alignSelf: 'center', fontSize: '.84rem', fontWeight: 700, marginLeft: 8 }}>{reviewRating}/5</span>
+              </div>
+              <input className="input" placeholder="Title (optional)" aria-label="Review title" value={reviewTitle} onChange={e => setReviewTitle(e.target.value)} />
+              <textarea className="textarea" placeholder="Share your experience…" aria-label="Your review" value={reviewComment} onChange={e => setReviewComment(e.target.value)} required />
+              <button className="btn btn-primary" type="submit" disabled={reviewBusy}>{reviewBusy ? 'Submitting…' : 'Post review'}</button>
+            </form>
+          ) : (
+            <Link href="/login" className="btn btn-outline">Sign in to write a review <Icon name="arrow" size={16} /></Link>
+          )}
+        </div>
       </section>
 
       {/* Related */}
@@ -279,6 +357,9 @@ function ProductInner() {
         .pdp-rating:hover { color: rgb(var(--brand-700)); text-decoration: underline; }
         .pdp-rating:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
         .pdp-desc { color: var(--ink2); font-size: .98rem; }
+        .pdp-age-groups { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+        .pdp-age-groups .age-chip { text-decoration: none; }
+        .pdp-age-groups .age-chip:hover { border-color: var(--primary); }
         .price-block { margin-top: 22px; padding: 18px 20px; border-radius: 20px; background: rgb(var(--brand-50)); border: 1px solid rgb(var(--brand-200) / .6); }
         .price-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
         .price-row strong { font-size: 2rem; font-weight: 700; letter-spacing: -.04em; }
@@ -321,7 +402,15 @@ function ProductInner() {
         .rating-breakdown-row { display: grid; grid-template-columns: 55px minmax(60px, 1fr) 30px; gap: 10px; align-items: center; font-size: .8rem; }
         .rating-track { height: 8px; border-radius: 99px; overflow: hidden; background: rgb(var(--brand-100)); }
         .rating-track span { display: block; height: 100%; background: #d69e2e; border-radius: inherit; }
-        .review-submit-prompt { margin-top: 22px; padding: 18px; border: 1px solid var(--line); border-radius: 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+        .review-submit-prompt { margin-top: 22px; padding: 20px; border-radius: 18px; display: flex; flex-direction: column; gap: 14px; }
+        .review-form { display: flex; flex-direction: column; gap: 10px; max-width: 560px; }
+        .review-form .btn { align-self: flex-start; }
+        .review-rating-stars { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+        .review-rating-stars button { background: none; border: 0; padding: 2px; cursor: pointer; color: var(--ink3); display: grid; place-items: center; }
+        .review-rating-stars button.selected { color: #b7791f; }
+        .qty-stepper.in-cart { background: var(--ink); border-color: var(--ink); color: #fff; }
+        .qty-stepper.in-cart button { color: #fff; }
+        .qty-stepper.in-cart button:hover { background: rgb(255 255 255 / .18); }
         .review-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
         .review-card { padding: 20px; display: flex; flex-direction: column; gap: 10px; }
         .review-top { display: flex; align-items: center; gap: 10px; }

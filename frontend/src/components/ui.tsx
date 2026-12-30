@@ -165,7 +165,8 @@ export function EmptyState({ icon = 'package', title, description, action }: {
 export function StatusBadge({ value }: { value?: string }) {
   const s = (value || '').toLowerCase();
   let tone = 'badge-muted';
-  if (['paid', 'delivered', 'active', 'in_stock', 'confirmed'].includes(s)) tone = 'badge-success';
+  if (['paid', 'delivered', 'active', 'in_stock', 'confirmed', 'approved'].includes(s)) tone = 'badge-success';
+  else if (['archived'].includes(s)) tone = 'badge-muted';
   else if (['pending', 'pending_payment', 'processing', 'packed', 'shipped', 'out_for_delivery'].includes(s)) tone = 'badge-brand';
   else if (['low_stock', 'refund_pending', 'partially_refunded', 'returned'].includes(s)) tone = 'badge-warning';
   else if (['failed', 'cancelled', 'out_of_stock', 'inactive'].includes(s)) tone = 'badge-danger';

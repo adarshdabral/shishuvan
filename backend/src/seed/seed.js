@@ -236,6 +236,19 @@ export async function runSeed({ disconnect = true } = {}) {
     console.log('Seed: created coupon WELCOME10');
   }
 
+  // Derive global age groups from seeded variants for untagged products only.
+  const { deriveAgeGroupsFromVariants } = await import('../lib/ageGroups.js');
+  const untagged = await Product.find({ $or: [{ ageGroups: { $size: 0 } }, { ageGroups: { $exists: false } }] });
+  for (const product of untagged) {
+    const variants = await ProductVariant.find({ product: product._id, isActive: true });
+    const labels = deriveAgeGroupsFromVariants(variants);
+    if (labels.length) {
+      product.ageGroups = labels;
+      product.ageGroupSource = 'derived';
+      await product.save();
+    }
+  }
+
   console.log('\nSeed complete.');
   console.log('--- Development credentials ---');
   console.log(`Admin: ${env.adminSeedEmail} / ${env.adminSeedPassword}`);

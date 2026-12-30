@@ -10,10 +10,12 @@ const links: { href: string; label: string; icon: IconName }[] = [
   { href: '/admin/products', label: 'Products', icon: 'box' },
   { href: '/admin/categories', label: 'Categories', icon: 'layers' },
   { href: '/admin/inventory', label: 'Inventory', icon: 'grid' },
+  { href: '/admin/reviews', label: 'Reviews', icon: 'star' },
   { href: '/admin/orders', label: 'Orders', icon: 'package' },
   { href: '/admin/customers', label: 'Customers', icon: 'users' },
   { href: '/admin/discounts', label: 'Discounts & Coupons', icon: 'tag' },
   { href: '/admin/settings', label: 'Settings', icon: 'settings' },
+  { href: '/admin/users', label: 'Users & Access', icon: 'users' },
   { href: '/admin/cms', label: 'Content (CMS)', icon: 'image' },
 ];
 

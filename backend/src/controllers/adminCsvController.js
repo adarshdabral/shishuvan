@@ -6,13 +6,15 @@ import { Category } from '../models/Category.js';
 import { InventoryMovement } from '../models/InventoryMovement.js';
 import { ActivityLog } from '../models/ActivityLog.js';
 import { HttpError } from '../utils/httpError.js';
+import { parseAgeGroupList } from '../lib/ageGroups.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 
 function slugify(s) { return String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
 
 const TEMPLATE_HEADERS = [
   'productName','productSlug','categorySlug','gender','description','shortDescription','productImageUrl','isActive','isFeatured',
-  'variantSku','ageGroupLabel','minAgeMonths','maxAgeMonths','price','discountedPrice','stock','lowStockThreshold','variantImageUrl','tags'
+  'variantSku','ageGroupLabel','minAgeMonths','maxAgeMonths','price','discountedPrice','stock','lowStockThreshold','variantImageUrl','tags',
+  'ageGroups','specifications'
 ];
 
 export async function downloadCsvTemplate(_req, res) {
@@ -36,7 +38,9 @@ export async function downloadCsvTemplate(_req, res) {
       stock: '20',
       lowStockThreshold: '5',
       variantImageUrl: '',
-      tags: 'baby,soft,clothing'
+      tags: 'baby,soft,clothing',
+      ageGroups: '0–3M|3–6M|6–9M',
+      specifications: 'Material:Soft cotton|Care:Machine wash gentle'
     }
   ];
   const header = TEMPLATE_HEADERS.join(',');
@@ -120,6 +124,21 @@ export async function importProductsCsv(req, res) {
       const category = catBySlug.get(categoryKey);
       if (!category) throw new Error(`Unknown category "${categoryValue}"`);
 
+      const { labels: ageGroups, invalid: invalidAgeGroups } = parseAgeGroupList(row.ageGroups);
+      if (invalidAgeGroups.length) {
+        throw new Error(`Invalid ageGroups: ${invalidAgeGroups.join(', ')}. Allowed: 0–3M, 3–6M, 6–9M, 6–12M, 9–12M, 12–18M, 18–24M, 1–2Y, 2–3Y, 3–5Y`);
+      }
+      const specs = [];
+      if (String(row.specifications || '').trim()) {
+        for (const pair of String(row.specifications).split('|')) {
+          const idx = pair.indexOf(':');
+          if (idx < 1 || idx === pair.length - 1) throw new Error(`Invalid specification "${pair.trim()}"; expected Key:Value separated by |`);
+          const key = pair.slice(0, idx).trim();
+          const value = pair.slice(idx + 1).trim();
+          if (!specs.some(s => s.key.toLowerCase() === key.toLowerCase())) specs.push({ key, value });
+        }
+      }
+
       const productSlug = slugify(row.productSlug || productName);
       if (!productSlug) throw new Error('productSlug is invalid');
       if (variantSku) seenSkus.set(variantSku, rowNum);
@@ -139,6 +158,8 @@ export async function importProductsCsv(req, res) {
               description: row.description || '', shortDescription: row.shortDescription || '',
               images: row.productImageUrl ? [{ url: row.productImageUrl, alt: productName, isPrimary: true, sortOrder: 0 }] : [],
               tags: row.tags ? String(row.tags).split(',').map(t => t.trim().toLowerCase()).filter(Boolean) : [],
+              ...(row.ageGroups !== undefined && row.ageGroups !== '' ? { ageGroups, ageGroupSource: 'manual' } : {}),
+              ...(row.specifications !== undefined && row.specifications !== '' ? { specifications: specs } : {}),
               isActive: String(row.isActive ?? 'true').toLowerCase() !== 'false',
               isFeatured: String(row.isFeatured ?? 'false').toLowerCase() === 'true',
             }], options);
@@ -150,6 +171,11 @@ export async function importProductsCsv(req, res) {
             if (row.shortDescription) product.shortDescription = row.shortDescription;
             if (row.productImageUrl) product.images = [{ url: row.productImageUrl, alt: productName, isPrimary: true, sortOrder: 0 }];
             if (row.tags) product.tags = String(row.tags).split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+            if (row.ageGroups !== undefined && row.ageGroups !== '') {
+              product.ageGroups = ageGroups;
+              product.ageGroupSource = 'manual';
+            }
+            if (row.specifications !== undefined && row.specifications !== '') product.specifications = specs;
             product.isActive = String(row.isActive ?? 'true').toLowerCase() !== 'false';
             product.isFeatured = String(row.isFeatured ?? 'false').toLowerCase() === 'true';
             await product.save(options);

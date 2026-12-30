@@ -5,7 +5,16 @@ import { AdminShell } from '@/components/AdminShell';
 import { api, API_URL } from '@/lib/api';
 import { ProductImageEditor } from '@/components/admin/ProductImageEditor';
 import { VariantAttributesEditor } from '@/components/admin/VariantAttributesEditor';
+import { SpecificationsEditor } from '@/components/admin/SpecificationsEditor';
+import { AgeGroupsEditor } from '@/components/admin/AgeGroupsEditor';
 import { EmptyState, Icon, StatusBadge } from '@/components/ui';
+
+const emptyForm = () => ({
+  name: '', description: '', shortDescription: '', category: '', gender: 'unisex',
+  images: [] as any[], specifications: [] as { key: string; value: string }[],
+  ageGroups: [] as string[], isActive: true, isFeatured: false,
+  variants: [newVariant()],
+});
 
 const newVariant = () => ({
   sku: '',
@@ -21,20 +30,57 @@ const newVariant = () => ({
 export default function AdminProductsPage() {
   const [products, setProducts] = useState<any[]>([]);
   const [q, setQ] = useState('');
+  const [status, setStatus] = useState<'all' | 'active' | 'inactive' | 'archived'>('all');
+  const [ageFilter, setAgeFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkAgeGroups, setBulkAgeGroups] = useState<string[]>([]);
+  const [showBulkAge, setShowBulkAge] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
-  const [form, setForm] = useState<any>({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', images: [], isActive: true, isFeatured: false, variants: [newVariant()] });
+  const [form, setForm] = useState<any>(emptyForm());
   const [categories, setCategories] = useState<any[]>([]);
+  const [ageOptions, setAgeOptions] = useState<readonly string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
   const [csvResult, setCsvResult] = useState<any>(null);
+  const [busyId, setBusyId] = useState('');
 
   const load = async () => {
-    const [p, c] = await Promise.all([api(`/admin/products?q=${encodeURIComponent(q)}`), api('/admin/categories')]);
+    const params = new URLSearchParams({ q, status, page: String(page), limit: '20' });
+    if (ageFilter) params.set('ageGroup', ageFilter);
+    const [p, c] = await Promise.all([api(`/admin/products?${params}`), api('/admin/categories')]);
     setProducts(p.products || []); setCategories(c.categories || []);
+    setPages(p.pages || 1); setTotal(p.total || 0);
+    setSelectedIds([]);
   };
-  useEffect(() => { load().catch((e:any)=>setErr(e.message)); /* eslint-disable-next-line */ }, []);
+  useEffect(() => {
+    load().catch((e:any)=>setErr(e.message));
+    api('/admin/age-groups').then(r => setAgeOptions(r.ageGroups?.map((a: any) => a.label) || [])).catch(() => {});
+    /* eslint-disable-next-line */
+  }, [status, ageFilter, page]);
+
+  const bulkAction = async (action: string, ageGroups?: string[]) => {
+    if (!selectedIds.length) { setErr('Select at least one product first.'); return; }
+    setErr(''); setMsg('');
+    try {
+      const res = await api('/admin/products/bulk', { method: 'POST', json: { ids: selectedIds, action, ...(ageGroups ? { ageGroups } : {}) } });
+      setMsg(`Updated ${res.updated} product(s).`);
+      setShowBulkAge(false);
+      load();
+    } catch (e: any) { setErr(e.message); }
+  };
+  const deriveAgeGroups = async () => {
+    setErr(''); setMsg('');
+    try {
+      const res = await api('/admin/products/derive-age-groups', { method: 'POST' });
+      setMsg(`Derived age groups for ${res.updated} product(s) from their variant age ranges.`);
+      load();
+    } catch (e: any) { setErr(e.message); }
+  };
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setMsg('');
@@ -49,7 +95,7 @@ export default function AdminProductsPage() {
       }));
       await api('/admin/products', { method: 'POST', json: { ...form, variants, tags: [] } });
       setMsg('Product and variants created.');
-      setForm({ name: '', description: '', shortDescription: '', category: '', gender: 'unisex', images: [], isActive: true, isFeatured: false, variants: [newVariant()] });
+      setForm(emptyForm());
       load();
     } catch (e: any) { setErr(e.message); }
   };
@@ -59,6 +105,29 @@ export default function AdminProductsPage() {
       ...current,
       variants: current.variants.map((variant: any, currentIndex: number) => currentIndex === index ? { ...variant, ...patch } : variant),
     }));
+  };
+
+  const productAction = async (p: any, action: 'toggle' | 'archive' | 'restore' | 'delete') => {
+    setErr(''); setMsg(''); setBusyId(p._id);
+    try {
+      if (action === 'toggle') {
+        const res = await api(`/admin/products/${p._id}`, { method: 'PUT', json: { isActive: !p.isActive } });
+        setMsg(res.product.isActive ? `${p.name} is now active.` : `${p.name} is now inactive and hidden from the storefront.`);
+      } else if (action === 'archive') {
+        await api(`/admin/products/${p._id}/archive`, { method: 'POST' });
+        setMsg(`${p.name} archived.`);
+      } else if (action === 'restore') {
+        await api(`/admin/products/${p._id}/restore`, { method: 'POST' });
+        setMsg(`${p.name} restored and active.`);
+      } else {
+        const ok = confirm(`Permanently delete "${p.name}"?\n\nThis removes its variants, reviews and cart entries. Historical orders, payments and stock movements remain intact via their snapshots. Archive instead if you only want to hide it.`);
+        if (!ok) return;
+        await api(`/admin/products/${p._id}`, { method: 'DELETE' });
+        setMsg(`${p.name} permanently deleted.`);
+      }
+      load();
+    } catch (e: any) { setErr(e.message); }
+    finally { setBusyId(''); }
   };
 
   const runCsv = async (dryRun: boolean) => {
@@ -99,6 +168,14 @@ export default function AdminProductsPage() {
           <div className="span-2"><label className="label" htmlFor="ap-short">Short description</label><input id="ap-short" className="input" value={form.shortDescription} onChange={e=>setForm({...form,shortDescription:e.target.value})} /></div>
           <div className="span-2"><label className="label" htmlFor="ap-desc">Description</label><textarea id="ap-desc" className="textarea" value={form.description} onChange={e=>setForm({...form,description:e.target.value})} /></div>
           <div className="span-2">
+            <AgeGroupsEditor value={form.ageGroups} options={ageOptions}
+              onChange={ageGroups => setForm((current: any) => ({ ...current, ageGroups }))} />
+          </div>
+          <div className="span-2">
+            <SpecificationsEditor specifications={form.specifications}
+              onChange={specifications => setForm((current: any) => ({ ...current, specifications }))} />
+          </div>
+          <div className="span-2">
             <div className="panel-head"><div><p className="eyebrow">Purchasable options</p><h3 style={{ marginTop: 6 }}>Product variants</h3></div>
               <button type="button" className="btn btn-outline btn-sm" onClick={() => setForm((current: any) => ({ ...current, variants: [...current.variants, newVariant()] }))}>Add variant</button>
             </div>
@@ -131,7 +208,7 @@ export default function AdminProductsPage() {
         <div className="panel-head"><div><p className="eyebrow">Bulk import</p><h2 style={{ marginTop: 6 }}>Import products (CSV)</h2><p>Upload a CSV to create/update products and age variants by SKU. Use dry-run first to preview validation.</p></div><Icon name="layers" size={20} /></div>
         <div className="admin-toolbar">
           <a className="btn btn-outline" href={`${API_URL}/admin/csv/template`} target="_blank" rel="noreferrer">Download CSV template</a>
-          <input type="file" accept=".csv,text/csv" onChange={e=>setCsvFile(e.target.files?.[0] || null)} className="input" style={{ width: 'auto' }} />
+          <input id="product-csv-file" aria-label="Product CSV file" type="file" accept=".csv,text/csv" onChange={e=>setCsvFile(e.target.files?.[0] || null)} className="input" style={{ width: 'auto' }} />
           <button className="btn btn-outline" onClick={()=>runCsv(true)} disabled={csvBusy || !csvFile}>{csvBusy ? 'Working…' : 'Preview (dry run)'}</button>
           <button className="btn btn-primary" onClick={()=>runCsv(false)} disabled={csvBusy || !csvFile}>{csvBusy ? 'Working…' : 'Import now'}</button>
         </div>
@@ -170,32 +247,94 @@ export default function AdminProductsPage() {
       </section>
 
       <section className="panel">
-        <div className="panel-head"><div><p className="eyebrow">All products</p><h2 style={{ marginTop: 6 }}>{products.length} {products.length === 1 ? 'product' : 'products'}</h2></div></div>
+        <div className="panel-head"><div><p className="eyebrow">All products</p><h2 style={{ marginTop: 6 }}>{total} {total === 1 ? 'product' : 'products'}</h2></div></div>
         <div className="admin-toolbar" style={{ marginBottom: 18 }}>
-          <input className="input" placeholder="Search products…" value={q} onChange={e=>setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') load(); }} />
-          <button className="btn btn-primary" onClick={load}>Search</button>
+          <input className="input" placeholder="Search products…" aria-label="Search products" value={q} onChange={e=>setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { setPage(1); load(); } }} />
+          <button className="btn btn-primary" onClick={() => { setPage(1); load(); }}>Search</button>
+          <select className="select" aria-label="Filter by age group" value={ageFilter} onChange={e => { setAgeFilter(e.target.value); setPage(1); }}>
+            <option value="">All age groups</option>
+            <option value="__untagged__">Untagged products</option>
+            {ageOptions.map(a => <option key={a} value={a}>{a}</option>)}
+          </select>
+          <div className="inline-actions">
+            {(['all', 'active', 'inactive', 'archived'] as const).map(s => (
+              <button key={s} type="button" className={status === s ? 'active' : ''} onClick={() => { setStatus(s); setPage(1); }}
+                style={{ textTransform: 'capitalize', ...(status === s ? { background: 'var(--ink)', color: '#fff' } : {}) }}>{s}</button>
+            ))}
+          </div>
         </div>
+        <div className="admin-toolbar" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-outline btn-sm" onClick={deriveAgeGroups}>Derive age groups from variants</button>
+          <span className="muted" style={{ fontSize: '.82rem' }}>{selectedIds.length} selected</span>
+          <div className="inline-actions">
+            <button type="button" disabled={!selectedIds.length} onClick={() => setShowBulkAge(v => !v)}>Set age groups</button>
+            <button type="button" disabled={!selectedIds.length} onClick={() => bulkAction('activate')}>Activate</button>
+            <button type="button" disabled={!selectedIds.length} onClick={() => bulkAction('deactivate')}>Deactivate</button>
+            <button type="button" disabled={!selectedIds.length} onClick={() => bulkAction('archive')}>Archive</button>
+            <button type="button" disabled={!selectedIds.length} onClick={() => bulkAction('restore')}>Restore</button>
+          </div>
+        </div>
+        {showBulkAge && (
+          <div className="panel" style={{ marginBottom: 16 }}>
+            <AgeGroupsEditor value={bulkAgeGroups} options={ageOptions} onChange={setBulkAgeGroups} />
+            <div className="inline-actions" style={{ marginTop: 10 }}>
+              <button type="button" className="btn btn-primary btn-sm" disabled={!selectedIds.length} onClick={() => bulkAction('set_age_groups', bulkAgeGroups)}>Apply to {selectedIds.length} product(s)</button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowBulkAge(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
         {products.length === 0 ? (
           <EmptyState icon="box" title="No products found" description="Create a product above or try another search." />
         ) : (
-          <div className="table-scroll">
-            <table className="admin-table">
-              <thead><tr><th>Product</th><th>Category</th><th>Gender</th><th>Variants</th><th>Stock</th><th>Status</th><th></th></tr></thead>
-              <tbody>
-                {products.map((p:any) => (
-                  <tr key={p._id}>
-                    <td style={{ fontWeight: 700 }}>{p.name}</td>
-                    <td className="muted">{p.category?.name}</td>
-                    <td className="muted" style={{ textTransform: 'capitalize' }}>{p.gender}</td>
-                    <td>{p.variantSummary?.count || 0}</td>
-                    <td>{p.variantSummary?.totalStock || 0}</td>
-                    <td><StatusBadge value={p.isActive ? 'active' : 'inactive'} /></td>
-                    <td><Link href={`/admin/products/${p._id}`} className="textlink" style={{ whiteSpace: 'nowrap', fontSize: '.85rem' }}>Manage →</Link></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="table-scroll">
+              <table className="admin-table">
+                <thead><tr>
+                  <th><input type="checkbox" aria-label="Select all products on this page"
+                    checked={selectedIds.length === products.length && products.length > 0}
+                    onChange={e => setSelectedIds(e.target.checked ? products.map((p: any) => p._id) : [])} /></th>
+                  <th>Product</th><th>Category</th><th>Age groups</th><th>Variants</th><th>Stock</th><th>Status</th><th>Actions</th>
+                </tr></thead>
+                <tbody>
+                  {products.map((p:any) => (
+                    <tr key={p._id}>
+                      <td><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedIds.includes(p._id)}
+                        onChange={e => setSelectedIds(ids => e.target.checked ? [...ids, p._id] : ids.filter(id => id !== p._id))} /></td>
+                      <td style={{ fontWeight: 700 }}>{p.name}</td>
+                      <td className="muted">{p.category?.name}</td>
+                      <td className="muted" style={{ fontSize: '.8rem' }}>
+                        {(p.ageGroups || []).join(', ') || <span className="badge badge-warning">No age groups</span>}
+                      </td>
+                      <td>{p.variantSummary?.count || 0}</td>
+                      <td>{p.variantSummary?.totalStock || 0}</td>
+                      <td>{p.isArchived ? <StatusBadge value="archived" /> : <StatusBadge value={p.isActive ? 'active' : 'inactive'} />}</td>
+                      <td>
+                        <div className="inline-actions" style={{ whiteSpace: 'nowrap' }}>
+                          <Link href={`/admin/products/${p._id}`} className="textlink" style={{ fontSize: '.82rem' }}>Manage →</Link>
+                          {!p.isArchived && (
+                            <button type="button" disabled={busyId === p._id} onClick={() => productAction(p, 'toggle')}>
+                              {p.isActive ? 'Deactivate' : 'Activate'}
+                            </button>
+                          )}
+                          {p.isArchived
+                            ? <button type="button" disabled={busyId === p._id} onClick={() => productAction(p, 'restore')}>Restore</button>
+                            : <button type="button" disabled={busyId === p._id} onClick={() => productAction(p, 'archive')}>Archive</button>}
+                          <button type="button" className="danger" disabled={busyId === p._id} onClick={() => productAction(p, 'delete')}>Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {pages > 1 && (
+              <div className="admin-toolbar" style={{ justifyContent: 'center', marginTop: 16 }}>
+                <button type="button" className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>← Previous</button>
+                <span className="muted" style={{ fontSize: '.85rem', fontWeight: 600 }}>Page {page} of {pages}</span>
+                <button type="button" className="btn btn-outline btn-sm" disabled={page >= pages} onClick={() => setPage(p => p + 1)}>Next →</button>
+              </div>
+            )}
+          </>
         )}
       </section>
     </AdminShell>

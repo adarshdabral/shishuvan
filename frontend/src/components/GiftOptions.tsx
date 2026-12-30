@@ -17,7 +17,7 @@ type PublicSettings = {
 
 // Optional gift wrap and handwritten note. Prices always come from the server;
 // this component only renders them and sends the customer's choices back.
-export function GiftOptions({ cart, onCartChange }: { cart: Extras; onCartChange: (cart: any) => void }) {
+export function GiftOptions({ cart, onCartChange, guest = false }: { cart: Extras; onCartChange: (cart: any) => void; guest?: boolean }) {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [draft, setDraft] = useState(cart.customMessage || '');
   const [busy, setBusy] = useState(false);
@@ -35,8 +35,12 @@ export function GiftOptions({ cart, onCartChange }: { cart: Extras; onCartChange
     setBusy(true);
     setErr('');
     try {
-      const res = await api('/cart/extras', { method: 'PUT', json: patch });
-      onCartChange(res.cart);
+      if (guest) {
+        onCartChange({ ...cart, ...patch });
+      } else {
+        const res = await api('/cart/extras', { method: 'PUT', json: patch });
+        onCartChange(res.cart);
+      }
     } catch (e: any) {
       setErr(e.message || 'Could not save gift options');
     } finally {

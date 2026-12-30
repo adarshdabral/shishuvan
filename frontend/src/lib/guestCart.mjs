@@ -1,5 +1,25 @@
 export const GUEST_CART_STORAGE_KEY = 'shishuvan_guest_cart';
+export const GUEST_EXTRAS_STORAGE_KEY = 'shishuvan_guest_extras';
 export const GUEST_CART_EVENT = 'shishuvan:guest-cart-change';
+
+export function readGuestExtras() {
+  if (typeof window === 'undefined') return { giftWrap: false, customMessage: '' };
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(GUEST_EXTRAS_STORAGE_KEY) || '{}');
+    return { giftWrap: !!parsed.giftWrap, customMessage: String(parsed.customMessage || '') };
+  } catch {
+    return { giftWrap: false, customMessage: '' };
+  }
+}
+
+export function writeGuestExtras(extras) {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(GUEST_EXTRAS_STORAGE_KEY, JSON.stringify({
+    giftWrap: !!extras.giftWrap,
+    customMessage: String(extras.customMessage || ''),
+  }));
+  notifyCartChange();
+}
 
 export function mergeGuestCartItems(currentItems, incomingItems) {
   const merged = new Map();
@@ -34,10 +54,15 @@ export function readGuestCart() {
   return items;
 }
 
+export function notifyCartChange() {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(GUEST_CART_EVENT));
+}
+
 export function writeGuestCart(items) {
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(GUEST_CART_STORAGE_KEY, JSON.stringify(items));
-  window.dispatchEvent(new Event(GUEST_CART_EVENT));
+  notifyCartChange();
 }
 
 export function addGuestCartItem(item) {

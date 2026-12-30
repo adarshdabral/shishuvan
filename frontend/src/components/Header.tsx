@@ -8,9 +8,9 @@ import { readGuestCart, subscribeToGuestCart } from '@/lib/guestCart.mjs';
 import { BUSINESS_EMAIL, useSiteContent, whatsappChatUrl } from '@/lib/siteContent';
 import { Icon } from './ui';
 
-const AGE_LINKS = ['0-3 months', '3-6 months', '6-12 months', '1-2 years', '2-6 months', '3-4 years'];
+const AGE_LINKS = ['0–3M', '3–6M', '6–9M', '6–12M', '9–12M', '12–18M', '18–24M', '1–2Y', '2–3Y', '3–5Y'];
 const COLLECTION_LINKS = [
-  { label: 'Newborn Essentials', href: '/shop?ageGroup=0-3%20months', img: '/images/ref/col-newborn.webp' },
+  { label: 'Newborn Essentials', href: `/shop?ageGroup=${encodeURIComponent('0–3M')}`, img: '/images/ref/col-newborn.webp' },
   { label: 'Everyday Kidswear', href: '/shop?category=baby-clothing', img: '/images/ref/col-everyday.webp' },
   { label: 'Party Collection', href: '/shop?category=baby-clothing', img: '/images/ref/col-party.png' },
   { label: 'Feeding & Care', href: '/shop?category=feeding-essentials', img: '/images/ref/prod-romper.webp' },
@@ -29,16 +29,23 @@ export function Header() {
   const [cartCount, setCartCount] = useState(0);
   const [categories, setCategories] = useState<any[]>([]);
   const [ages, setAges] = useState<string[]>(AGE_LINKS);
+  const [navError, setNavError] = useState(false);
+  const [categorySearch, setCategorySearch] = useState('');
   const navRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    api('/catalog/filters/meta').then((m) => {
+  const loadNavMeta = () => {
+    setNavError(false);
+    Promise.all([
+      api('/catalog/filters/meta'),
+      api('/catalog/categories'),
+    ]).then(([m, c]) => {
       if (Array.isArray(m?.ageGroups) && m.ageGroups.length) {
         setAges(m.ageGroups.map((a: any) => a.label));
       }
-    }).catch(() => {});
-    api('/catalog/categories').then((c) => setCategories(c.categories || [])).catch(() => {});
-  }, []);
+      setCategories(c.categories || []);
+    }).catch(() => setNavError(true));
+  };
+  useEffect(() => { loadNavMeta(); }, []);
 
   useEffect(() => { setMega(null); setMenuOpen(false); setAccountOpen(false); }, [pathname]);
   useEffect(() => {
@@ -155,6 +162,12 @@ export function Header() {
                     <a className="account-menu-action" href="/cart" onClick={gateClick('/cart')}>
                       <Icon name="bag" size={17} /><span>My bag</span>
                     </a>
+                    <Link className="account-menu-extra" href="/wishlist">
+                      <Icon name="heart" size={17} /><span>Saved items</span>
+                    </Link>
+                    <Link className="account-menu-extra" href="/account/notifications">
+                      <Icon name="bell" size={17} /><span>Notifications</span>
+                    </Link>
                     <button type="button" className="account-menu-action" onClick={() => { setAccountOpen(false); logout(); }}>
                       <Icon name="logout" size={17} /><span>Log out</span>
                     </button>
@@ -174,9 +187,18 @@ export function Header() {
               {mega === 'shop' && (
                 <>
                   <div>
-                    <p className="eyebrow">Categories</p>
+                    <p className="eyebrow">Categories {categories.length > 0 && `(${categories.length})`}</p>
+                    {categories.length > 6 && (
+                      <input className="mega-cat-search" type="search" value={categorySearch}
+                        onChange={e => setCategorySearch(e.target.value)} placeholder="Find a category…" aria-label="Find a category" />
+                    )}
+                    {navError && (
+                      <p className="mega-error">Categories couldn’t load. <button type="button" onClick={loadNavMeta}>Retry</button></p>
+                    )}
                     <div className="mega-links">
-                      {categories.length ? categories.map((c: any) => (
+                      {(categories.length
+                        ? categories.filter((c: any) => c.name.toLowerCase().includes(categorySearch.trim().toLowerCase()))
+                        : []).map((c: any) => (
                         <a key={c._id} href={`/shop?category=${encodeURIComponent(c.slug)}`} onClick={gateClick(`/shop?category=${encodeURIComponent(c.slug)}`)}>
                           <span className={`mega-link-icon ${c.image ? 'has-image' : ''}`}>
                             {c.image ? (
@@ -187,10 +209,17 @@ export function Header() {
                           <span><strong>{c.name}</strong><small>{c.description || 'Explore essentials'}</small></span>
                           <Icon name="arrow" size={16} className="mega-arrow" />
                         </a>
-                      )) : (
+                      ))}
+                      {!categories.length && !navError && (
                         <a href="/shop" onClick={gateClick('/shop')}><span className="mega-link-icon"><Icon name="grid" size={17} /></span><span><strong>All products</strong></span></a>
                       )}
+                      {categories.length > 0 && !categories.some((c: any) => c.name.toLowerCase().includes(categorySearch.trim().toLowerCase())) && (
+                        <p className="muted" style={{ fontSize: '.82rem', padding: '8px 12px' }}>No matching category.</p>
+                      )}
                     </div>
+                    {categories.length > 6 && !categorySearch && (
+                      <p className="mega-scroll-hint">Scroll for more categories ↓</p>
+                    )}
                   </div>
                   <div className="mega-quick">
                     <p className="eyebrow">Popular right now</p>
@@ -266,6 +295,7 @@ export function Header() {
             <p className="eyebrow" style={{ marginBottom: 12 }}>Explore</p>
             <Link href="/#growing" aria-current={pathname === '/' ? 'page' : undefined}>Our Story </Link>
             <a href="/shop" aria-current={pathname.startsWith('/shop') ? 'page' : undefined} onClick={gateClick('/shop')}><Icon name="grid" size={17} /> All Products</a>
+            {navError && <p className="mega-error">Categories couldn’t load. <button type="button" onClick={loadNavMeta}>Retry</button></p>}
             {categories.map((c: any) => (
               <a key={c._id} className="mmenu-category" href={`/shop?category=${encodeURIComponent(c.slug)}`} onClick={gateClick(`/shop?category=${encodeURIComponent(c.slug)}`)}>
                 {c.image ? (
@@ -277,7 +307,7 @@ export function Header() {
             ))}
             <p className="eyebrow" style={{ margin: '20px 0 10px' }}>Shop by age</p>
             <div className="mmenu-chips">
-              {ages.slice(0, 6).map((a: string) => (
+              {ages.map((a: string) => (
                 <a key={a} href={`/shop?ageGroup=${encodeURIComponent(a)}`} onClick={gateClick(`/shop?ageGroup=${encodeURIComponent(a)}`)} className="chip">{a}</a>
               ))}
             </div>
@@ -378,10 +408,17 @@ export function Header() {
         .account-menu-head { padding: 10px 12px 12px; border-bottom: 1px solid var(--line); margin-bottom: 6px; display: flex; flex-direction: column; }
         .account-menu-head strong { font-size: .9rem; }
         .account-menu-head span { font-size: .75rem; color: var(--nav-muted); overflow: hidden; text-overflow: ellipsis; }
+        .account-menu-extra { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; font-size: .88rem; font-weight: var(--nav-weight); color: var(--ink); text-decoration: none; }
+        .account-menu-extra:hover { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); }
         .mega { position: absolute; left: 0; right: 0; top: 100%; border-inline: 0; border-top: 0; box-shadow: 0 24px 50px rgb(41 35 59 / .1); padding: 26px 0 30px; animation: mega-in .2s ease; }
         @keyframes mega-in { from { opacity: 0; transform: translateY(-6px); } }
         .mega-grid { display: grid; grid-template-columns: 1.35fr .65fr 1fr; gap: 34px; }
-        .mega-links { margin-top: 16px; display: grid; gap: 4px; }
+        .mega-cat-search { margin-top: 12px; width: 100%; min-height: 38px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px; font-family: var(--font-sans); font-size: .82rem; background: #fff; color: var(--ink); }
+        .mega-cat-search:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+        .mega-links { margin-top: 12px; display: grid; gap: 4px; max-height: min(56vh, 392px); overflow-y: auto; padding-right: 6px; scrollbar-width: thin; overscroll-behavior: contain; }
+        .mega-scroll-hint { margin: 8px 12px 0; font-size: .76rem; font-weight: 600; color: rgb(var(--brand-700)); }
+        .mega-error { margin: 10px 12px; font-size: .8rem; color: var(--rose); }
+        .mega-error button { background: none; border: 0; color: rgb(var(--brand-700)); font-weight: 700; text-decoration: underline; cursor: pointer; padding: 0 2px; }
         .mega-links a { display: flex; align-items: center; gap: 13px; padding: 10px 12px; border-radius: var(--nav-menu-radius); transition: var(--nav-t); }
         .mega-links a:hover, .mega-links a:active { background: rgb(var(--brand-50)); }
         .mega-link-icon { width: 36px; height: 36px; border-radius: 11px; background: rgb(var(--brand-100)); color: rgb(var(--brand-700)); display: grid; place-items: center; flex: none; }

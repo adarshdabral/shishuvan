@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { AGE_GROUP_LABELS } from '../lib/ageGroups.js';
 
 const imageSchema = new mongoose.Schema({
   url: { type: String, required: true },
@@ -14,11 +15,14 @@ const productSchema = new mongoose.Schema({
   shortDescription: { type: String, default: '' },
   category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
   gender: { type: String, enum: ['boys', 'girls', 'unisex'], default: 'unisex', index: true },
+  ageGroups: [{ type: String, enum: AGE_GROUP_LABELS, index: true }],
+  ageGroupSource: { type: String, enum: ['manual', 'derived'], default: null },
   images: [imageSchema],
   specifications: [{ key: String, value: String }],
   commonAttributes: [{ key: String, value: String }],
   tags: [{ type: String, trim: true, lowercase: true }],
   isActive: { type: Boolean, default: true, index: true },
+  isArchived: { type: Boolean, default: false, index: true },
   isFeatured: { type: Boolean, default: false, index: true },
   averageRating: { type: Number, default: 0 },
   reviewCount: { type: Number, default: 0 },
@@ -26,5 +30,6 @@ const productSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 productSchema.index({ name: 'text', description: 'text', tags: 'text' });
+productSchema.index({ isActive: 1, isArchived: 1 });
 
 export const Product = mongoose.model('Product', productSchema);

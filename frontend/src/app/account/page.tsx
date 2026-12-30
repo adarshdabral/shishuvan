@@ -17,15 +17,20 @@ function AccountInner() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [profile, setProfile] = useState({ name: '', phone: '' });
-  const [reviewForm, setReviewForm] = useState({ productId: '', rating: 5, title: '', comment: '' });
+  const [addresses, setAddresses] = useState<any[]>([]);
+  const [addrForm, setAddrForm] = useState<any>({ label: 'Home', fullName: '', phone: '', line1: '', line2: '', city: '', state: '', pincode: '', country: 'India', isDefault: false });
+  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
 
   useEffect(() => {
     if (user) setProfile({ name: user.name || '', phone: (user as any).phone || '' });
   }, [user]);
-  useEffect(() => {
-    api('/orders/my').then(r => setOrders(r.orders || [])).catch(() => {});
-    api('/profile/my-reviews').then(r => setReviews(r.reviews || [])).catch(() => {});
-  }, []);
+  const loadAccount = async () => {
+    const [o, r, me] = await Promise.all([
+      api('/orders/my'), api('/profile/my-reviews'), api('/profile/me'),
+    ]);
+    setOrders(o.orders || []); setReviews(r.reviews || []); setAddresses(me.user?.addresses || []);
+  };
+  useEffect(() => { loadAccount().catch(() => {}); }, []);
 
   useEffect(() => {
     if (!msg) return;
@@ -39,20 +44,32 @@ function AccountInner() {
     catch (e: any) { setErr(e.message); }
   };
 
-  const submitReview = async (e: React.FormEvent) => {
+  const saveAddress = async (e: React.FormEvent) => {
     e.preventDefault(); setMsg(''); setErr('');
     try {
-      await api('/profile/reviews', { method: 'POST', json: { ...reviewForm, rating: Number(reviewForm.rating) } });
-      setMsg('Review submitted.');
-      setReviewForm({ productId: '', rating: 5, title: '', comment: '' });
-      const r = await api('/profile/my-reviews'); setReviews(r.reviews || []);
-    } catch (e: any) { setErr(e.message); }
+      const res = await api('/profile/addresses', { method: 'POST', json: addrForm });
+      setAddresses(res.addresses || []);
+      setAddrForm({ label: 'Home', fullName: '', phone: '', line1: '', line2: '', city: '', state: '', pincode: '', country: 'India', isDefault: false });
+      setMsg('Address saved.');
+    } catch (error: any) { setErr(error.message); }
   };
-
-  // collect purchased products for review dropdown
-  const purchasedProducts = Array.from(new Map(
-    orders.flatMap((o: any) => o.items.map((i: any) => [String(i.product), { id: String(i.product), name: i.name }]))
-  ).values());
+  const removeAddress = async (id: string) => {
+    if (!confirm('Remove this saved address?')) return;
+    try { const res = await api(`/profile/addresses/${id}`, { method: 'DELETE' }); setAddresses(res.addresses || []); setMsg('Address removed.'); }
+    catch (error: any) { setErr(error.message); }
+  };
+  const setDefaultAddress = async (id: string) => {
+    try { const res = await api(`/profile/addresses/${id}`, { method: 'PUT', json: { isDefault: true } }); setAddresses(res.addresses || []); setMsg('Default address updated.'); }
+    catch (error: any) { setErr(error.message); }
+  };
+  const changePassword = async (e: React.FormEvent) => {
+    e.preventDefault(); setMsg(''); setErr('');
+    try {
+      const res = await api('/profile/password', { method: 'PUT', json: pwForm });
+      setPwForm({ currentPassword: '', newPassword: '' });
+      setMsg(res.message || 'Password changed. Sign in again with your new password.');
+    } catch (error: any) { setErr(error.message); }
+  };
 
   return (
     <div>
@@ -74,9 +91,16 @@ function AccountInner() {
         {err && <div className="notice notice--error" style={{ marginBottom: 18 }}>{err}</div>}
 
         <section className="panel" style={{ marginTop: 28 }}>
-          <div className="panel-head"><div><p className="eyebrow">Your words</p><h2 style={{ marginTop: 6 }}>My reviews</h2></div></div>
+          <div className="panel-head">
+            <div><p className="eyebrow">Your words</p><h2 style={{ marginTop: 6 }}>My reviews</h2></div>
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+              <Link href="/wishlist" className="textlink" style={{ fontSize: '.85rem' }}>Saved items</Link>
+              <Link href="/account/notifications" className="textlink" style={{ fontSize: '.85rem' }}>Notifications</Link>
+              <Link href="#order-history" className="textlink" style={{ fontSize: '.85rem' }}>Review items from your orders →</Link>
+            </div>
+          </div>
           {reviews.length === 0 ? (
-            <EmptyState icon="star" title="No reviews yet" description="Bought something you love? Leave a note for other parents below." />
+            <EmptyState icon="star" title="No reviews yet" description="Open any order below to rate and review the items you purchased." action={<a href="#order-history" className="btn btn-outline btn-sm">Go to order history</a>} />
           ) : (
             <div className="review-list">
               {reviews.map((r: any) => (
@@ -86,7 +110,10 @@ function AccountInner() {
                       <p style={{ fontWeight: 700 }}>{r.title || r.product?.name}</p>
                       {r.title && <p className="muted" style={{ fontSize: '.82rem' }}>{r.product?.name}</p>}
                     </div>
-                    <StarRow rating={r.rating} />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <StarRow rating={r.rating} />
+                      {!r.isApproved && <span className="badge badge-warning">Pending approval</span>}
+                    </div>
                   </div>
                   <p className="muted" style={{ fontSize: '.9rem', marginTop: 8 }}>{r.comment}</p>
                 </article>
@@ -95,56 +122,9 @@ function AccountInner() {
           )}
         </section>
 
-        <div className="account-grid" style={{ marginTop: 28 }}>
-          <section className="card panel-pad">
-            <div className="panel-head" style={{ marginBottom: 18 }}>
-              <div><p className="eyebrow">Share the love</p><h2 style={{ marginTop: 6, fontSize: '1.35rem' }}>Write a review</h2></div>
-              <Icon name="star" size={22} />
-            </div>
-            <p className="muted" style={{ fontSize: '.88rem', marginBottom: 18 }}>Review a product you purchased. Verified purchases are marked automatically.</p>
-            <form onSubmit={submitReview} className="form-grid">
-              <div>
-                <label className="label" htmlFor="rev-product">Product</label>
-                <select id="rev-product" className="select" value={reviewForm.productId} onChange={e=>setReviewForm({...reviewForm, productId:e.target.value})} required>
-                  <option value="">Select a purchased product</option>
-                  {purchasedProducts.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <span className="label" id="rev-rating-label">Rating</span>
-                <div className="review-rating-control">
-                  <div className="review-rating-stars" role="radiogroup" aria-label="Rating" aria-labelledby="rev-rating-label"
-                    onKeyDown={event => {
-                      const keys: Record<string, number> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -5, End: 5 };
-                      const change = keys[event.key];
-                      if (change === undefined) return;
-                      event.preventDefault();
-                      const next = Math.max(1, Math.min(5, change === -5 ? 1 : change === 5 ? 5 : reviewForm.rating + change));
-                      setReviewForm(current => ({ ...current, rating: next }));
-                      event.currentTarget.querySelector<HTMLButtonElement>(`[data-rating="${next}"]`)?.focus();
-                    }}>
-                    {[1, 2, 3, 4, 5].map(rating => (
-                      <button key={rating} data-rating={rating} type="button" role="radio" aria-checked={reviewForm.rating === rating}
-                        aria-label={`${rating} out of 5 stars`} tabIndex={reviewForm.rating === rating ? 0 : -1}
-                        className={`review-rating-star ${rating <= reviewForm.rating ? 'selected' : ''}`}
-                        onClick={() => setReviewForm(current => ({ ...current, rating }))}>
-                        <Icon name="star" size={24} fill={rating <= reviewForm.rating} />
-                      </button>
-                    ))}
-                  </div>
-                  <span className="review-rating-value" aria-live="polite">{reviewForm.rating}/5</span>
-                </div>
-              </div>
-              <div><label className="label" htmlFor="rev-title">Title (optional)</label><input id="rev-title" className="input" value={reviewForm.title} onChange={e=>setReviewForm({...reviewForm, title:e.target.value})} /></div>
-              <div><label className="label" htmlFor="rev-comment">Comment</label><textarea id="rev-comment" className="textarea" value={reviewForm.comment} onChange={e=>setReviewForm({...reviewForm, comment:e.target.value})} required /></div>
-              <button className="btn btn-primary" type="submit" style={{ justifySelf: 'start' }}>Submit review <Icon name="arrow" size={17} className="arr" /></button>
-            </form>
-          </section>
-        </div>
-
-        <section className="panel" style={{ marginTop: 28 }}>
+        <section className="panel" id="order-history" style={{ marginTop: 28 }}>
           <div className="panel-head">
-            <div><p className="eyebrow">Your purchases</p><h2 style={{ marginTop: 6 }}>Order history</h2></div>
+            <div><p className="eyebrow">Your purchases</p><h2 style={{ marginTop: 6 }}>Order history</h2><p className="muted" style={{ fontSize: '.84rem', marginTop: 4 }}>Open an order to rate and review its items.</p></div>
             <Link href="/shop" className="btn btn-outline btn-sm">Shop again</Link>
           </div>
           {orders.length === 0 ? (
@@ -164,13 +144,59 @@ function AccountInner() {
                       <td style={{ fontWeight: 600 }}>{formatINR(o.grandTotal)}</td>
                       <td><StatusBadge value={o.paymentStatus} /></td>
                       <td><StatusBadge value={o.fulfillmentStatus} /></td>
-                      <td><Link href={`/account/orders/${o._id}`} className="textlink" style={{ whiteSpace: 'nowrap', fontSize: '.85rem' }}>View order →</Link></td>
+                      <td><Link href={`/account/orders/${o._id}`} className="textlink" style={{ whiteSpace: 'nowrap', fontSize: '.85rem' }}>View / review order →</Link></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+        </section>
+
+        <section className="panel" style={{ marginTop: 28 }}>
+          <div className="panel-head"><div><p className="eyebrow">Delivery details</p><h2 style={{ marginTop: 6 }}>Saved addresses</h2></div><Icon name="truck" size={20} /></div>
+          {addresses.length > 0 && (
+            <div className="admin-stack" style={{ gap: 10, marginBottom: 20 }}>
+              {addresses.map((a: any) => (
+                <div key={a._id} className="review-entry" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                  <div>
+                    <strong>{a.label || 'Address'}{a.isDefault && <span className="badge badge-success" style={{ marginLeft: 8 }}>Default</span>}</strong>
+                    <p className="muted" style={{ fontSize: '.86rem', marginTop: 4 }}>{a.fullName} · {a.line1}{a.line2 ? `, ${a.line2}` : ''}, {a.city}, {a.state} {a.pincode}, {a.country}</p>
+                  </div>
+                  <div className="inline-actions">
+                    {!a.isDefault && <button type="button" onClick={() => setDefaultAddress(a._id)}>Make default</button>}
+                    <button type="button" className="danger" onClick={() => removeAddress(a._id)}>Remove</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <form onSubmit={saveAddress} className="form-grid cols-3">
+            <div><label className="label" htmlFor="ab-label">Label</label><input id="ab-label" className="input" value={addrForm.label} onChange={e => setAddrForm({ ...addrForm, label: e.target.value })} /></div>
+            <div><label className="label" htmlFor="ab-name">Full name</label><input id="ab-name" className="input" value={addrForm.fullName} onChange={e => setAddrForm({ ...addrForm, fullName: e.target.value })} required /></div>
+            <div><label className="label" htmlFor="ab-phone">Phone</label><input id="ab-phone" className="input" value={addrForm.phone} onChange={e => setAddrForm({ ...addrForm, phone: e.target.value })} /></div>
+            <div className="span-2"><label className="label" htmlFor="ab-line1">Address line 1</label><input id="ab-line1" className="input" value={addrForm.line1} onChange={e => setAddrForm({ ...addrForm, line1: e.target.value })} required /></div>
+            <div><label className="label" htmlFor="ab-line2">Address line 2</label><input id="ab-line2" className="input" value={addrForm.line2} onChange={e => setAddrForm({ ...addrForm, line2: e.target.value })} /></div>
+            <div><label className="label" htmlFor="ab-city">City</label><input id="ab-city" className="input" value={addrForm.city} onChange={e => setAddrForm({ ...addrForm, city: e.target.value })} required /></div>
+            <div><label className="label" htmlFor="ab-state">State</label><input id="ab-state" className="input" value={addrForm.state} onChange={e => setAddrForm({ ...addrForm, state: e.target.value })} required /></div>
+            <div><label className="label" htmlFor="ab-pin">PIN / postal code</label><input id="ab-pin" className="input" value={addrForm.pincode} onChange={e => setAddrForm({ ...addrForm, pincode: e.target.value })} required /></div>
+            <div className="span-2" style={{ display: 'flex', alignItems: 'end', gap: 16, flexWrap: 'wrap' }}>
+              <label className="admin-check"><input type="checkbox" checked={addrForm.isDefault} onChange={e => setAddrForm({ ...addrForm, isDefault: e.target.checked })} /> Set as default</label>
+              <button className="btn btn-primary" type="submit">Save address</button>
+            </div>
+          </form>
+        </section>
+
+        <section className="card panel-pad" style={{ marginTop: 28 }}>
+          <div className="panel-head" style={{ marginBottom: 18 }}>
+            <div><p className="eyebrow">Security</p><h2 style={{ marginTop: 6, fontSize: '1.35rem' }}>Change password</h2></div>
+            <Icon name="shield" size={22} />
+          </div>
+          <form onSubmit={changePassword} className="form-grid">
+            <div><label className="label" htmlFor="pw-current">Current password</label><input id="pw-current" type="password" className="input" value={pwForm.currentPassword} onChange={e => setPwForm({ ...pwForm, currentPassword: e.target.value })} required /></div>
+            <div><label className="label" htmlFor="pw-new">New password (min 8)</label><input id="pw-new" type="password" minLength={8} className="input" value={pwForm.newPassword} onChange={e => setPwForm({ ...pwForm, newPassword: e.target.value })} required /></div>
+            <button className="btn btn-outline" type="submit" style={{ justifySelf: 'start' }}>Update password</button>
+          </form>
         </section>
 
         <section className="card panel-pad" style={{ marginTop: 28 }}>

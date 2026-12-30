@@ -6,6 +6,7 @@ import { Product } from '../models/Product.js';
 import { ProductVariant } from '../models/ProductVariant.js';
 import { InventoryMovement } from '../models/InventoryMovement.js';
 import { Notification } from '../models/Notification.js';
+import { Refund } from '../models/Refund.js';
 import { ActivityLog } from '../models/ActivityLog.js';
 import { Coupon, CouponRedemption } from '../models/Coupon.js';
 import { Discount } from '../models/Discount.js';
@@ -17,6 +18,8 @@ import { invalidateDiscountCache } from '../services/discountService.js';
 import { getStoreSettings, updateStoreSettings } from '../services/settingsService.js';
 import { getHomeContentRecord, saveHomeContent, resetHomeContent } from '../services/homeContentService.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
+import { notifyCustomer, notifyAdmin } from '../services/notificationService.js';
+import { createProviderRefund } from '../services/razorpayService.js';
 
 // ---------- ORDERS ----------
 const allowedTransitions = {
@@ -24,12 +27,19 @@ const allowedTransitions = {
   confirmed: ['processing', 'cancelled'],
   processing: ['packed', 'cancelled'],
   packed: ['shipped', 'cancelled'],
-  shipped: ['out_for_delivery', 'delivered', 'cancelled'],
-  out_for_delivery: ['delivered', 'cancelled'],
-  delivered: ['returned'],
+  shipped: ['out_for_delivery', 'delivered', 'cancelled', 'return_requested'],
+  out_for_delivery: ['delivered', 'cancelled', 'return_requested'],
+  delivered: ['return_requested'],
+  return_requested: ['returned'],
   cancelled: [],
   returned: [],
 };
+
+export async function getAllowedTransitions(req, res) {
+  const order = await Order.findById(req.params.id);
+  if (!order) throw new HttpError(404, 'Order not found');
+  res.json({ success: true, current: order.fulfillmentStatus, allowed: allowedTransitions[order.fulfillmentStatus] || [] });
+}
 
 export async function listOrders(req, res) {
   const { q, fulfillmentStatus, paymentStatus, page='1', limit='20', sort='newest' } = req.query;
@@ -53,8 +63,36 @@ export async function listOrders(req, res) {
 export async function getOrder(req, res) {
   const order = await Order.findById(req.params.id).populate('user','name email phone');
   if (!order) throw new HttpError(404, 'Order not found');
-  const payment = await Payment.findOne({ order: order._id }).sort({ createdAt: -1 });
-  res.json({ success: true, order, payment });
+  const [payment, refunds] = await Promise.all([
+    Payment.findOne({ order: order._id }).sort({ createdAt: -1 }),
+    Refund.find({ order: order._id }).sort({ createdAt: -1 }),
+  ]);
+  res.json({ success: true, order, payment, refunds });
+}
+
+// Releases reserved stock using live variants when available, and falls back to
+// order snapshots if a product/variant was permanently deleted after settlement.
+async function releaseOrderStock(order, reason, actor, session) {
+  for (const item of order.items) {
+    const variant = await ProductVariant.findById(item.variant).session(session || null);
+    let previousQuantity = Number(item.quantity) || 0;
+    let newQuantity = previousQuantity;
+    if (variant) {
+      previousQuantity = variant.stock;
+      const updated = await ProductVariant.findOneAndUpdate(
+        { _id: variant._id },
+        { $inc: { stock: item.quantity } },
+        { new: true, ...(session ? { session } : {}) }
+      );
+      if (!updated) throw new HttpError(409, `Stock could not be released for ${item.sku}`);
+      newQuantity = updated.stock;
+    }
+    await InventoryMovement.create([{
+      product: item.product, variant: item.variant, sku: item.sku,
+      previousQuantity, newQuantity, delta: item.quantity,
+      reason, type: 'order_release', actor, order: order._id,
+    }], session ? { session } : {});
+  }
 }
 
 export async function updateOrderStatus(req, res) {
@@ -73,24 +111,7 @@ export async function updateOrderStatus(req, res) {
       const eligibleForRelease = ['pending_payment', 'confirmed', 'processing', 'packed'].includes(order.fulfillmentStatus);
       if ((order.inventoryStatus || 'reserved') === 'reserved') {
         if (eligibleForRelease) {
-          for (const item of order.items) {
-            const variantQuery = ProductVariant.findById(item.variant);
-            if (session) variantQuery.session(session);
-            const variant = await variantQuery;
-            if (!variant) throw new HttpError(409, `Cannot release stock for missing variant ${item.sku}`);
-            const updated = await ProductVariant.findOneAndUpdate(
-              { _id: variant._id },
-              { $inc: { stock: item.quantity } },
-              { new: true, ...(session ? { session } : {}) }
-            );
-            if (!updated) throw new HttpError(409, `Stock could not be released for ${item.sku}`);
-            await InventoryMovement.create([{
-              product: item.product, variant: item.variant, sku: item.sku,
-              previousQuantity: updated.stock - item.quantity, newQuantity: updated.stock, delta: item.quantity,
-              reason: `Stock released due to order cancellation (${order.orderNumber})`,
-              type: 'order_release', actor: req.user._id, order: order._id,
-            }], session ? { session } : {});
-          }
+          await releaseOrderStock(order, `Stock released due to order cancellation (${order.orderNumber})`, req.user._id, session);
           order.inventoryStatus = 'released';
         } else {
           order.inventoryStatus = 'committed';
@@ -118,7 +139,25 @@ export async function updateOrderStatus(req, res) {
     await order.save(session ? { session } : {});
   });
   await ActivityLog.create({ actor: req.user._id, action: 'order_status_update', entityType: 'Order', entityId: order._id.toString(), summary: `Order ${order.orderNumber} status changed to ${status}` });
-  await Notification.create({ type: status === 'cancelled' ? 'cancellation' : 'order_update', title: `Order ${order.orderNumber} updated`, message: `Status changed to ${status}. ${note || ''}`.trim(), link: `/admin/orders/${order._id}` });
+  await notifyAdmin({ type: status === 'cancelled' ? 'cancellation' : 'order_update', title: `Order ${order.orderNumber} updated`, message: `Status changed to ${status}. ${note || ''}`.trim(), link: `/admin/orders/${order._id}` });
+  const customerMessages = {
+    confirmed: 'Your order is confirmed and being prepared.',
+    processing: 'Your order is being processed.',
+    packed: 'Your order is packed and ready for dispatch.',
+    shipped: 'Your order is on its way.',
+    out_for_delivery: 'Your order is out for delivery.',
+    delivered: 'Your order has been delivered. We hope your little one loves it!',
+    cancelled: 'Your order was cancelled. Reserved items have been released.',
+    return_requested: 'We have received your return request and will follow up shortly.',
+    returned: 'Your return has been processed.',
+  };
+  await notifyCustomer({
+    user: order.user,
+    type: 'order_status',
+    title: `Order ${order.orderNumber}: ${status.replace(/_/g, ' ')}`,
+    message: customerMessages[status] || `Order status updated to ${status.replace(/_/g, ' ')}.`,
+    link: `/account/orders/${order._id}`,
+  });
   res.json({ success: true, order });
 }
 
@@ -135,24 +174,7 @@ export async function updatePaymentStatus(req, res) {
     if (status === 'refunded' && (order.inventoryStatus || 'reserved') === 'reserved') {
       const eligibleForRelease = ['pending_payment', 'confirmed', 'processing', 'packed'].includes(order.fulfillmentStatus);
       if (eligibleForRelease) {
-        for (const item of order.items) {
-          const variantQuery = ProductVariant.findById(item.variant);
-          if (session) variantQuery.session(session);
-          const variant = await variantQuery;
-          if (!variant) throw new HttpError(409, `Cannot release stock for missing variant ${item.sku}`);
-          const updated = await ProductVariant.findOneAndUpdate(
-            { _id: variant._id },
-            { $inc: { stock: item.quantity } },
-            { new: true, ...(session ? { session } : {}) }
-          );
-          if (!updated) throw new HttpError(409, `Stock could not be released for ${item.sku}`);
-          await InventoryMovement.create([{
-            product: item.product, variant: item.variant, sku: item.sku,
-            previousQuantity: updated.stock - item.quantity, newQuantity: updated.stock, delta: item.quantity,
-            reason: `Stock released due to refund (${order.orderNumber})`,
-            type: 'order_release', actor: req.user._id, order: order._id,
-          }], session ? { session } : {});
-        }
+        await releaseOrderStock(order, `Stock released due to refund (${order.orderNumber})`, req.user._id, session);
         order.inventoryStatus = 'released';
       } else if (['shipped', 'out_for_delivery', 'delivered', 'returned'].includes(order.fulfillmentStatus)) {
         order.inventoryStatus = 'committed';
@@ -172,8 +194,88 @@ export async function updatePaymentStatus(req, res) {
     );
   });
   await ActivityLog.create({ actor: req.user._id, action: 'payment_status_update', entityType: 'Order', entityId: order._id.toString(), summary: `Order ${order.orderNumber} payment status changed to ${status}. ${note}` });
-  await Notification.create({ type: 'payment_status', title: `Payment status updated`, message: `Order ${order.orderNumber} payment is now ${status}.`, link: `/admin/orders/${order._id}` });
+  await notifyAdmin({ type: 'payment_status', title: `Payment status updated`, message: `Order ${order.orderNumber} payment is now ${status}.`, link: `/admin/orders/${order._id}` });
+  await notifyCustomer({
+    user: order.user,
+    type: 'payment_status',
+    title: `Payment update for ${order.orderNumber}`,
+    message: `Your payment status is now ${status.replace(/_/g, ' ')}.`,
+    link: `/account/orders/${order._id}`,
+  });
   res.json({ success: true, order });
+}
+
+export async function createOrderRefund(req, res) {
+  const schema = z.object({
+    amount: z.number().positive().optional(),
+    type: z.enum(['provider', 'offline']),
+    reference: z.string().trim().max(200).optional().default(''),
+    reason: z.string().trim().min(3).max(500),
+  });
+  const data = schema.parse(req.body);
+  const order = await Order.findById(req.params.id);
+  if (!order) throw new HttpError(404, 'Order not found');
+  const payment = await Payment.findOne({ order: order._id }).sort({ createdAt: -1 });
+  if (!payment || !['paid', 'partially_refunded', 'refund_pending'].includes(payment.status)) {
+    throw new HttpError(400, 'There is no confirmed payment available to refund');
+  }
+  const existing = await Refund.find({ order: order._id });
+  const refundedSoFar = roundMoney(existing.reduce((s, r) => s + r.amount, 0));
+  const refundable = roundMoney(order.grandTotal - refundedSoFar);
+  if (refundable <= 0) throw new HttpError(400, 'This order has already been fully refunded');
+  const amount = roundMoney(data.amount ?? refundable);
+  if (amount > refundable) throw new HttpError(400, `Refund cannot exceed the remaining refundable amount of ₹${refundable}`);
+  if (data.type === 'offline' && data.reference.length < 3) {
+    throw new HttpError(400, 'An offline refund requires a settlement reference (e.g. bank/UTR reference)');
+  }
+
+  let providerRefundId = '';
+  let refundStatus = 'processed';
+  if (data.type === 'provider') {
+    if (!payment.providerPaymentId) throw new HttpError(400, 'No provider payment ID is available for an automatic refund');
+    try {
+      const result = await createProviderRefund({ paymentId: payment.providerPaymentId, amountInr: amount, reason: data.reason });
+      providerRefundId = result.id;
+      refundStatus = result.status;
+    } catch (error) {
+      throw new HttpError(502, `Payment provider refused the refund: ${error.message}`);
+    }
+  }
+
+  const refund = await Refund.create({
+    order: order._id, payment: payment._id, user: order.user, amount,
+    type: data.type, status: refundStatus, providerRefundId,
+    reference: data.reference, reason: data.reason, actor: req.user._id,
+  });
+
+  if (refundStatus === 'processed') {
+    const totalAfter = roundMoney(refundedSoFar + amount);
+    const finalStatus = totalAfter >= order.grandTotal ? 'refunded' : 'partially_refunded';
+    await withOptionalTransaction(async (session) => {
+      const o = await Order.findById(order._id).session(session);
+      const p = await Payment.findById(payment._id).session(session);
+      if (o && p) {
+        o.paymentStatus = finalStatus;
+        if ((o.inventoryStatus || 'reserved') === 'reserved'
+          && ['pending_payment', 'confirmed', 'processing', 'packed'].includes(o.fulfillmentStatus)) {
+          await releaseOrderStock(o, `Stock released due to refund (${o.orderNumber})`, req.user._id, session);
+        }
+        await o.save({ session });
+        p.status = finalStatus;
+        p.rawResponse = { ...(p.rawResponse || {}), refundId: providerRefundId || data.reference, refundAmount: amount, updatedByAdmin: String(req.user._id) };
+        await p.save({ session });
+      }
+    });
+    await notifyCustomer({
+      user: order.user, type: 'refund',
+      title: `Refund processed for ${order.orderNumber}`,
+      message: `A refund of ₹${amount} has been recorded (${data.type === 'provider' ? 'payment provider' : 'offline settlement'}).`,
+      link: `/account/orders/${order._id}`,
+    });
+  }
+  await notifyAdmin({ type: 'refund', title: `Refund for ${order.orderNumber}`, message: `₹${amount} (${data.type}, ${refundStatus}). ${data.reason}`, link: `/admin/orders/${order._id}` });
+  await ActivityLog.create({ actor: req.user._id, action: 'refund', entityType: 'Order', entityId: order._id.toString(), summary: `Refund ₹${amount} (${data.type}) for ${order.orderNumber}` });
+  res.status(201).json({ success: true, refund, order: await Order.findById(order._id) });
 }
 
 // ---------- CUSTOMERS ----------
@@ -219,6 +321,16 @@ export async function getCustomer(req, res) {
   res.json({ success: true, customer: user, stats: { totalOrders, totalSpend, avgOrderValue, firstOrderDate, lastOrderDate, cancellations, productsPurchasedCount: productsPurchased.length, segment }, orders });
 }
 
+// ---------- PROMOTION VALIDATION ----------
+function validatePromotionWindow(data) {
+  if (data.startsAt && data.endsAt && new Date(data.startsAt) > new Date(data.endsAt)) {
+    throw new HttpError(400, 'startsAt must be before endsAt');
+  }
+  if (data.type === 'percentage' && data.value != null && data.value > 100) {
+    throw new HttpError(400, 'Percentage value cannot exceed 100');
+  }
+}
+
 // ---------- COUPONS ----------
 export async function listCoupons(_req, res) {
   const coupons = await Coupon.find().sort({ createdAt: -1 });
@@ -232,6 +344,7 @@ export async function createCoupon(req, res) {
     applicableCategories: z.array(z.string()).optional().default([]), applicableProducts: z.array(z.string()).optional().default([]),
   }).strict();
   const data = schema.parse(req.body);
+  validatePromotionWindow(data);
   const coupon = await Coupon.create({ ...data, code: data.code.toUpperCase().trim(), startsAt: data.startsAt || null, endsAt: data.endsAt || null });
   await ActivityLog.create({ actor: req.user._id, action: 'create', entityType: 'Coupon', entityId: coupon._id.toString(), summary: `Created coupon ${coupon.code}` });
   res.status(201).json({ success: true, coupon });
@@ -256,6 +369,7 @@ export async function updateCoupon(req, res) {
   const coupon = await Coupon.findById(req.params.id);
   if (!coupon) throw new HttpError(404, 'Coupon not found');
   const data = couponUpdateSchema.parse(req.body);
+  validatePromotionWindow({ ...coupon.toObject(), ...data });
   if (data.code) data.code = data.code.toUpperCase().trim();
   Object.assign(coupon, data);
   await coupon.save();
@@ -284,6 +398,7 @@ export async function createDiscount(req, res) {
     applicableAgeGroups: z.array(z.string()).optional().default([]), priority: z.number().optional().default(0)
   }).strict();
   const data = schema.parse(req.body);
+  validatePromotionWindow(data);
   const discount = await Discount.create({ ...data, startsAt: data.startsAt || null, endsAt: data.endsAt || null });
   invalidateDiscountCache();
   res.status(201).json({ success: true, discount });
@@ -300,7 +415,9 @@ const discountUpdateSchema = z.object({
 export async function updateDiscount(req, res) {
   const discount = await Discount.findById(req.params.id);
   if (!discount) throw new HttpError(404, 'Discount not found');
-  Object.assign(discount, discountUpdateSchema.parse(req.body));
+  const data = discountUpdateSchema.parse(req.body);
+  validatePromotionWindow({ ...discount.toObject(), ...data });
+  Object.assign(discount, data);
   await discount.save();
   invalidateDiscountCache();
   res.json({ success: true, discount });

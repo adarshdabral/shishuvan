@@ -4,8 +4,9 @@ import Link from 'next/link';
 import { api, formatINR } from '@/lib/api';
 import { GiftOptions } from '@/components/GiftOptions';
 import { useAuth } from '@/lib/auth';
-import { clearGuestCart, mergeGuestCartIntoAccount, readGuestCart, writeGuestCart, subscribeToGuestCart } from '@/lib/guestCart.mjs';
+import { clearGuestCart, mergeGuestCartIntoAccount, readGuestCart, readGuestExtras, writeGuestCart, writeGuestExtras, subscribeToGuestCart } from '@/lib/guestCart.mjs';
 import { EmptyState, Icon, LoadingState, PageHero, Toast } from '@/components/ui';
+import { ProductImage } from '@/components/ProductImage';
 
 export default function CartPage() {
   return <CartInner />;
@@ -24,8 +25,20 @@ function CartInner() {
   const [nudge, setNudge] = useState<Nudge | null>(null);
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const dismissedCode = () => {
+    try { return window.sessionStorage.getItem('shishuvan_dismissed_nudge') || ''; } catch { return ''; }
+  };
+  const rememberDismissed = (code?: string) => {
+    if (!code) return;
+    try { window.sessionStorage.setItem('shishuvan_dismissed_nudge', code); } catch { /* storage unavailable */ }
+  };
+  const dismissNudge = () => {
+    rememberDismissed(nudge?.code);
+    dismissNudge();
+  };
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       if (user) {
         const guestItems = readGuestCart();
@@ -34,40 +47,39 @@ function CartInner() {
           : (await api('/cart')).cart;
         if (guestItems.length) clearGuestCart();
         setCart(response);
-        setNudge(response.couponNudge || null);
+        setNudge(response.couponNudge && response.couponNudge.code !== dismissedCode() ? response.couponNudge : null);
       } else {
-        const items = readGuestCart().map((item: any) => {
-          const unitPrice = item.variant.discountedPrice ?? item.variant.price;
-          return {
-            _id: item.variantId,
-            product: { _id: item.productId, ...item.product },
-            variant: { _id: item.variantId, ...item.variant },
-            quantity: item.quantity,
-            unitPrice,
-            lineTotal: unitPrice * item.quantity,
-            inStock: item.variant.stock >= item.quantity,
-            availableStock: item.variant.stock,
-          };
+        const guestItems = readGuestCart();
+        const extras = readGuestExtras();
+        if (!guestItems.length) {
+          setCart(null);
+          return;
+        }
+        const quote = await api('/catalog/cart-quote', {
+          method: 'POST',
+          json: {
+            items: guestItems.map((item: any) => ({
+              productId: item.productId, variantId: item.variantId, quantity: item.quantity,
+            })),
+            giftWrap: extras.giftWrap,
+            customMessage: extras.customMessage,
+          },
         });
-        const subtotal = items.reduce((sum: number, item: any) => sum + item.lineTotal, 0);
-        setCart({
-          items, subtotal, discountTotal: 0, couponDiscount: 0, couponCode: null,
-          shippingCharge: 0, giftWrap: false, giftWrapCharge: 0, customMessage: '',
-          customMessageCharge: 0, grandTotal: subtotal, couponNudge: null,
-        });
+        setCart(quote.cart);
+        setNudge(quote.cart.couponNudge && quote.cart.couponNudge.code !== dismissedCode() ? quote.cart.couponNudge : null);
       }
     } catch (e: any) { setErr(e.message); }
     finally { setLoading(false); }
   }, [user]);
   useEffect(() => {
     load();
-    const unsubscribe = subscribeToGuestCart(load);
+    const unsubscribe = subscribeToGuestCart(() => { load(true); });
     return unsubscribe;
   }, [load]);
 
   // Open the reminder automatically when a locked coupon becomes available.
   useEffect(() => {
-    if (cart?.couponNudge && !nudgeDismissed) setNudge(cart.couponNudge);
+    if (cart?.couponNudge && !nudgeDismissed && cart.couponNudge.code !== dismissedCode()) setNudge(cart.couponNudge);
   }, [cart?.couponNudge, nudgeDismissed]);
 
   useEffect(() => {
@@ -83,7 +95,11 @@ function CartInner() {
         const res = await api(`/cart/items/${itemId}`, { method: 'PATCH', json: { quantity } });
         setCart(res.cart);
       } else {
-        writeGuestCart(readGuestCart().map((item: any) => item.variantId === itemId ? { ...item, quantity } : item));
+        const current = readGuestCart();
+        const variantId = cart?.items?.find((i: any) => i._id === itemId)?.variant?._id || itemId;
+        const target = current.find((item: any) => item.variantId === variantId);
+        if (target && quantity > (target.variant?.stock ?? 20)) throw new Error(`Only ${target.variant.stock} unit(s) available`);
+        writeGuestCart(current.map((item: any) => item.variantId === variantId ? { ...item, quantity } : item));
       }
     }
     catch (e: any) { setErr(e.message); }
@@ -95,7 +111,8 @@ function CartInner() {
         const res = await api(`/cart/items/${itemId}`, { method: 'DELETE' });
         setCart(res.cart);
       } else {
-        writeGuestCart(readGuestCart().filter((item: any) => item.variantId !== itemId));
+        const variantId = cart?.items?.find((i: any) => i._id === itemId)?.variant?._id || itemId;
+        writeGuestCart(readGuestCart().filter((item: any) => item.variantId !== variantId));
       }
     }
     catch (e: any) { setErr(e.message); }
@@ -150,7 +167,7 @@ function CartInner() {
               Add <strong>{formatINR(nudge.shortfall)}</strong> more to unlock <strong>{nudge.code}</strong>.
               {nudge.description && ` ${nudge.description}`}
             </span>
-            <button className="textlink" style={{ background: 'none', border: 0, padding: 0, fontSize: '.84rem' }} onClick={() => { setNudge(null); setNudgeDismissed(true); }}>Dismiss</button>
+            <button className="textlink" style={{ background: 'none', border: 0, padding: 0, fontSize: '.84rem' }} onClick={() => { dismissNudge(); }}>Dismiss</button>
           </div>
         )}
 
@@ -175,8 +192,7 @@ function CartInner() {
                 {cart.items.map((item: any) => (
                   <article key={item._id} className="card cart-item">
                     <Link href={`/product/${item.product.slug}`} className="cart-item-media">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={item.product.image || 'https://images.unsplash.com/photo-1515488042361-ee00e0ddd4e4?auto=format&fit=crop&w=400&q=80'} alt={item.product.name} />
+                      <ProductImage src={item.product.image} alt={item.product.name} />
                     </Link>
                     <div className="cart-item-body">
                       <div className="cart-item-top">
@@ -240,15 +256,21 @@ function CartInner() {
                 <p className="subtle" style={{ marginTop: 12, fontSize: '.76rem', textAlign: 'center' }}>Prices and stock are revalidated at checkout.</p>
               </div>
 
-              {user && <GiftOptions cart={cart} onCartChange={setCart} />}
+              <GiftOptions cart={cart} guest={!user} onCartChange={(next) => {
+                if (user) setCart(next);
+                else {
+                  writeGuestExtras({ giftWrap: next.giftWrap, customMessage: next.customMessage });
+                  setCart((current: any) => ({ ...current, ...next }));
+                }
+              }} />
             </aside>
           </div>
         )}
       </div>
 
       {/* Coupon minimum-order-value reminder */}
-      {nudge && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="coupon-nudge-title" onClick={() => { setNudge(null); setNudgeDismissed(true); }}>
+      {nudge && user && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="coupon-nudge-title" onClick={() => { dismissNudge(); }}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <span className="empty-icon" style={{ width: 54, height: 54, borderRadius: 18, marginBottom: 14 }}><Icon name="tag" size={24} /></span>
             <p className="eyebrow">Almost there</p>
@@ -268,8 +290,8 @@ function CartInner() {
               <p className="subtle" style={{ fontSize: '.78rem', marginTop: 8 }}>{progress}% of the way there</p>
             </div>
             <div className="modal-actions">
-              <Link href="/shop" className="btn btn-primary" onClick={() => { setNudge(null); setNudgeDismissed(true); }}>Continue shopping</Link>
-              <button type="button" className="btn btn-outline" onClick={() => { setNudge(null); setNudgeDismissed(true); }}>Maybe later</button>
+              <Link href="/shop" className="btn btn-primary" onClick={() => { dismissNudge(); }}>Continue shopping</Link>
+              <button type="button" className="btn btn-outline" onClick={() => { dismissNudge(); }}>Maybe later</button>
             </div>
           </div>
         </div>

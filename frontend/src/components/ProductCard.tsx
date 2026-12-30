@@ -1,78 +1,91 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
-import { api, formatINR } from '@/lib/api';
+import { formatINR } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { addGuestCartItem } from '@/lib/guestCart.mjs';
+import { useCartEntries, setCartQuantity } from '@/lib/cartSync';
+import { useWishlist } from '@/lib/wishlistSync';
 import { Icon } from './ui';
+import { ProductImage } from './ProductImage';
 
-const FALLBACK_IMG = 'https://images.unsplash.com/photo-1515488042361-ee00e0ddd4e4?auto=format&fit=crop&w=800&q=80';
+const FALLBACK_IMG = '/images/ref/prod-muslin.webp';
 
 export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
   product: any; ageGroup?: string; badge?: string; onNotify?: (msg: string) => void;
 }) {
   const { user } = useAuth();
-  const [adding, setAdding] = useState(false);
+  const entries = useCartEntries();
+  const [selectedVariantId, setSelectedVariantId] = useState<string>('');
+  const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const { ids: wishlistIds, toggle: toggleWishlist } = useWishlist();
   const [error, setError] = useState('');
 
-  const v = product.displayVariant || product.variants?.[0];
+  const choices: any[] = product.matchingVariants || product.allVariants || product.variants || [];
+  const allVariants = choices.length ? choices : (product.displayVariant ? [product.displayVariant] : []);
+  const v = allVariants.find((x: any) => x._id === selectedVariantId) || product.displayVariant || allVariants[0];
   const img = product.images?.[0]?.url || FALLBACK_IMG;
   const href = `/product/${product.slug}${ageGroup ? `?ageGroup=${encodeURIComponent(ageGroup)}` : ''}`;
   const price = v ? (v.effectivePrice ?? v.discountedPrice ?? v.price) : null;
   const hasDiscount = v?.discountedPrice != null && v.discountedPrice < v.price;
   const discountPct = hasDiscount ? Math.round(((v.price - v.discountedPrice) / v.price) * 100) : 0;
-  const variants: any[] = product.variants || product.matchingVariants || product.allVariants || [];
+  const inCartQty = v
+    ? (entries.find((e) => e.productId === String(product._id) && e.variantId === String(v._id))?.quantity || 0)
+    : 0;
 
-  const addToCart = async () => {
-    if (!v || v.stock <= 0) return;
-    setAdding(true); setError('');
+  const cartItem = () => ({
+    productId: String(product._id),
+    variantId: String(v._id),
+    product: { name: product.name, slug: product.slug, image: img },
+    variant: {
+      sku: v.sku,
+      ageGroupLabel: v.ageGroupLabel,
+      attributes: v.attributes || [],
+      stock: v.stock,
+      price: v.price,
+      discountedPrice: v.discountedPrice,
+    },
+  });
+
+  const changeQty = async (quantity: number) => {
+    if (!v || busy) return;
+    setBusy(true); setError('');
     try {
-      if (user) {
-        await api('/cart/items', { method: 'POST', json: { productId: product._id, variantId: v._id, quantity: 1 } });
+      await setCartQuantity(user, cartItem(), quantity);
+      if (quantity > 0) {
+        setAdded(true);
+        onNotify?.(quantity === 1 ? `${product.name} (${v.ageGroupLabel}) added to your bag` : `Updated ${product.name} in your bag`);
+        setTimeout(() => setAdded(false), 1600);
       } else {
-        addGuestCartItem({
-          productId: product._id,
-          variantId: v._id,
-          quantity: 1,
-          product: { name: product.name, slug: product.slug, image: img },
-          variant: {
-            sku: v.sku,
-            ageGroupLabel: v.ageGroupLabel,
-            attributes: v.attributes || [],
-            stock: v.stock,
-            price: v.price,
-            discountedPrice: v.discountedPrice,
-          },
-        });
+        onNotify?.(`${product.name} removed from your bag`);
       }
-      setAdded(true);
-      onNotify?.(`${product.name} (${v.ageGroupLabel}) added to your bag`);
-      setTimeout(() => setAdded(false), 2200);
     } catch (e: any) {
-      setError(e.message || 'Could not add to bag');
-      setTimeout(() => setError(''), 3000);
-    } finally { setAdding(false); }
+      setError(e.message || 'Could not update your bag');
+      setTimeout(() => setError(''), 3500);
+    } finally { setBusy(false); }
   };
 
   return (
     <article className="pcard">
       <div className="pcard-media">
         <Link href={href} aria-label={`View ${product.name}`} className="pcard-img-link">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={img} alt={product.name} loading="lazy" />
+          <ProductImage src={img} alt={product.name} loading="lazy" />
         </Link>
         <div className="pcard-tags">
           {badge && <span className="badge badge-ink">{badge}</span>}
           {discountPct > 0 && <span className="badge badge-blush">-{discountPct}%</span>}
           {!badge && discountPct === 0 && product.isFeatured && <span className="badge badge-brand">Featured</span>}
         </div>
-        <button type="button" className={`pcard-wish ${saved ? 'active' : ''}`}
-          aria-label={saved ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
-          aria-pressed={saved}
-          onClick={() => { setSaved(s => !s); onNotify?.(saved ? 'Removed from your saved list' : `${product.name} saved ♥`); }}>
-          <Icon name="heart" size={18} fill={saved} />
+        <button type="button" className={`pcard-wish ${wishlistIds.includes(String(product._id)) ? 'active' : ''}`}
+          aria-label={wishlistIds.includes(String(product._id)) ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
+          aria-pressed={wishlistIds.includes(String(product._id))}
+          onClick={async () => {
+            try {
+              const isNowSaved = await toggleWishlist({ _id: product._id, name: product.name, slug: product.slug, image: img });
+              onNotify?.(isNowSaved ? `${product.name} saved to your wishlist ♥` : `${product.name} removed from your wishlist`);
+            } catch (e: any) { setError(e.message || 'Could not update wishlist'); }
+          }}>
+          <Icon name="heart" size={18} fill={wishlistIds.includes(String(product._id))} />
         </button>
       </div>
 
@@ -85,15 +98,16 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
         <Link href={href} className="pcard-name">{product.name}</Link>
         {product.shortDescription && <p className="pcard-sub">{product.shortDescription}</p>}
 
-        {variants.length > 0 && (
+        {allVariants.length > 0 && (
           <div className="pcard-ages" aria-label="Available age variants">
-            {variants.slice(0, 4).map((av: any) => (
-              <span key={av._id || av.ageGroupLabel}
-                className={`age-chip ${v?.ageGroupLabel === av.ageGroupLabel ? 'selected' : ''}`}>
+            {allVariants.slice(0, 4).map((av: any) => (
+              <button key={av._id || av.ageGroupLabel} type="button"
+                className={`age-chip ${v?.ageGroupLabel === av.ageGroupLabel ? 'selected' : ''}`}
+                onClick={() => setSelectedVariantId(av._id)} title={`${av.sku || ''} · ${formatINR(av.effectivePrice ?? av.discountedPrice ?? av.price)}`}>
                 {av.ageGroupLabel}
-              </span>
+              </button>
             ))}
-            {variants.length > 4 && <span className="age-chip">+{variants.length - 4}</span>}
+            {allVariants.length > 4 && <span className="age-chip">+{allVariants.length - 4}</span>}
           </div>
         )}
 
@@ -109,12 +123,22 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
               </div>
             )}
           </div>
-          <button type="button" className={`pcard-add ${added ? 'added' : ''}`}
-            disabled={!v || v.stock <= 0 || adding}
-            onClick={addToCart}
-            aria-label={`Add ${product.name} to bag`}>
-            {added ? <Icon name="check" size={18} /> : adding ? <span className="spinner" /> : <Icon name="bag" size={18} />}
-          </button>
+          {inCartQty > 0 ? (
+            <div className="pcard-stepper" aria-label={`Quantity of ${product.name} in bag`}>
+              <button type="button" aria-label={`Decrease quantity of ${product.name}`} disabled={busy} onClick={() => changeQty(inCartQty - 1)}><Icon name="minus" size={15} /></button>
+              <span aria-live="polite">{inCartQty}</span>
+              <button type="button" aria-label={`Increase quantity of ${product.name}`}
+                disabled={busy || inCartQty >= 20 || inCartQty >= (v?.stock ?? 0)}
+                onClick={() => changeQty(inCartQty + 1)}><Icon name="plus" size={15} /></button>
+            </div>
+          ) : (
+            <button type="button" className={`pcard-add ${added ? 'added' : ''}`}
+              disabled={!v || v.stock <= 0 || busy}
+              onClick={() => changeQty(1)}
+              aria-label={`Add ${product.name} to bag`}>
+              {busy ? <span className="spinner" /> : <Icon name="bag" size={18} />}
+            </button>
+          )}
         </div>
         {error && <p className="pcard-error">{error}</p>}
       </div>
@@ -138,6 +162,8 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
         .pcard-sub { font-size: .82rem; color: var(--ink2); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
         .pcard-ages { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
         .age-chip { font-size: .7rem; font-weight: 600; padding: 4px 9px; border-radius: 99px; background: rgb(var(--brand-50)); color: var(--ink2); border: 1px solid transparent; }
+        button.age-chip { cursor: pointer; transition: all .16s; }
+        button.age-chip:hover { border-color: rgb(var(--brand-300)); color: rgb(var(--brand-700)); }
         .age-chip.selected { background: rgb(var(--blush-100)); color: rgb(var(--blush-600)); border-color: rgb(var(--blush-200)); }
         .pcard-bottom { margin-top: auto; padding-top: 12px; display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
         .pcard-price { font-size: 1.2rem; font-weight: 700; letter-spacing: -.02em; }
@@ -148,6 +174,11 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
         .pcard-add { width: 42px; height: 42px; min-height: 42px; border-radius: 13px; border: 0; background: var(--ink); color: #fff; display: grid; place-items: center; transition: all .2s; flex: none; }
         .pcard-add:hover:not(:disabled) { background: var(--primary); transform: translateY(-2px); box-shadow: 0 8px 18px rgb(139 92 246 / .3); }
         .pcard-add.added { background: var(--mint); }
+        .pcard-stepper { display: inline-flex; align-items: center; gap: 4px; background: var(--ink); color: #fff; border-radius: 13px; padding: 4px; height: 42px; flex: none; }
+        .pcard-stepper button { width: 32px; height: 32px; min-height: 32px; border: 0; border-radius: 9px; background: transparent; color: #fff; display: grid; place-items: center; }
+        .pcard-stepper button:hover:not(:disabled) { background: rgb(255 255 255 / .18); }
+        .pcard-stepper button:disabled { opacity: .45; cursor: not-allowed; }
+        .pcard-stepper span { min-width: 22px; text-align: center; font-weight: 700; font-size: .9rem; }
         .pcard-error { font-size: .76rem; color: var(--rose); }
       `}</style>
     </article>

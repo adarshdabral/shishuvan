@@ -101,6 +101,11 @@ Checkout uses a server-side payment flow:
 3. `POST /api/orders/:id/fail-payment` releases reserved stock and coupon usage; `POST /api/orders/:id/retry-payment` re-reserves stock and creates a fresh provider order on the same order record.
 4. `POST /api/webhooks/razorpay` verifies the `X-Razorpay-Signature` HMAC-SHA256 against the raw request body using `RAZORPAY_WEBHOOK_SECRET` and reconciles payment events asynchronously.
 
+Optional operational environment variables:
+- `NOTIFICATION_WEBHOOK_URL`: HTTPS endpoint for customer email/SMS delivery and password-reset links. When unset, customer notifications remain in the in-app inbox and password resets expose a single-use development link only when `NODE_ENV !== 'production'`.
+- `MEDIA_STORAGE=r2` plus `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_BASE_URL`: persistent Cloudflare R2 storage for uploads. Run `node backend/scripts/syncUploadsToR2.js` to migrate existing `/uploads` files.
+- `node backend/scripts/backfillAgeGroups.js --dry-run` / `--apply` / `--revert`: derive or revert global age-group tags from verified variant age ranges.
+
 Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` on the backend only. The public key ID is returned by the checkout endpoint; **never expose the key secret or webhook secret to the frontend**. In the payment provider dashboard, configure the webhook URL `https://<your-api-host>/api/webhooks/razorpay` and subscribe to `payment.captured`, `payment.failed`, and relevant order events. Customer-facing checkout copy is ShishuVan-branded and does not mention the gateway name.
 
 In `NODE_ENV=test`, a simulated adapter runs with no external calls or secrets sent to the browser so automated tests can cover checkout, verification, failure, retry, and webhooks.

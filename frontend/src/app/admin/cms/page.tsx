@@ -15,9 +15,9 @@ const cmsTypes = [
 ] as const;
 
 type CmsType = typeof cmsTypes[number]['key'];
-type CmsArea = 'homepage' | 'logo' | 'cta' | CmsType;
+type CmsArea = 'homepage' | 'logo' | 'cta' | 'newsletter' | 'media' | CmsType;
 
-const areas: { key: CmsArea; label: string; icon: 'home' | 'image' | 'layers' | 'info' }[] = [
+const areas: { key: CmsArea; label: string; icon: 'home' | 'image' | 'layers' | 'info' | 'users' | 'shield' }[] = [
   { key: 'homepage', label: 'Homepage Sections', icon: 'home' },
   { key: 'logo', label: 'Logo Management', icon: 'image' },
   { key: 'cta', label: 'CTA Links Guide', icon: 'info' },
@@ -25,6 +25,8 @@ const areas: { key: CmsArea; label: string; icon: 'home' | 'image' | 'layers' | 
   { key: 'faq', label: 'FAQs', icon: 'layers' },
   { key: 'testimonial', label: 'Testimonials', icon: 'layers' },
   { key: 'featured', label: 'Featured products', icon: 'layers' },
+  { key: 'newsletter', label: 'Newsletter subscribers', icon: 'users' },
+  { key: 'media', label: 'Asset health', icon: 'shield' },
 ];
 
 const CTA_GUIDE = [
@@ -56,7 +58,14 @@ export default function AdminCmsPage() {
   const [logoDraft, setLogoDraft] = useState('');
   const [logoRevision, setLogoRevision] = useState(0);
   const [logoSaving, setLogoSaving] = useState(false);
+  const [subscribers, setSubscribers] = useState<any[]>([]);
+  const [mediaHealth, setMediaHealth] = useState<any>(null);
   const { refresh } = useSiteContent();
+
+  useEffect(() => {
+    if (area === 'newsletter') api('/admin/newsletter').then(r => setSubscribers(r.subscribers || [])).catch(e => setErr(e.message));
+    if (area === 'media') api('/admin/media/health').then(setMediaHealth).catch(e => setErr(e.message));
+  }, [area]);
 
   const isCmsType = (value: CmsArea): value is CmsType =>
     cmsTypes.some(type => type.key === value);
@@ -233,6 +242,9 @@ export default function AdminCmsPage() {
                     onChange={e => uploadToField(e.target.files?.[0] || null, setLogoDraft)} />
                 </label>
               </div>
+              <p className="muted" style={{ fontSize: '.82rem', marginTop: 8 }}>
+                <strong>Logo size:</strong> recommended <strong>360 × 84 px</strong> (transparent PNG or WebP at 2× for sharp display); the header shows it at up to <strong>180 × 42 px</strong>. JPG, PNG, WebP, GIF or AVIF, max <strong>8 MB</strong>. SVG is not accepted.
+              </p>
             </div>
             {logoDraft && (
               <div className="span-2 image-field-preview">
@@ -280,6 +292,37 @@ export default function AdminCmsPage() {
               </tbody>
             </table>
           </div>
+        </section>
+      )}
+
+      {area === 'newsletter' && (
+        <section className="panel">
+          <div className="panel-head"><div><p className="eyebrow">Consent-based opt-ins</p><h2 style={{ marginTop: 6 }}>Newsletter subscribers</h2></div><Icon name="users" size={20} /></div>
+          {subscribers.length === 0 ? <EmptyState icon="users" title="No subscribers yet" description="Customers who opt in on the homepage will appear here." /> : (
+            <div className="table-scroll"><table className="admin-table">
+              <thead><tr><th>Email</th><th>Consent</th><th>Source</th><th>Subscribed</th></tr></thead>
+              <tbody>{subscribers.map((s: any) => (
+                <tr key={s._id}><td style={{ fontWeight: 600 }}>{s.email}</td><td>Yes</td><td className="muted">{s.source}</td><td className="muted">{new Date(s.createdAt).toLocaleDateString()}</td></tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </section>
+      )}
+
+      {area === 'media' && (
+        <section className="panel">
+          <div className="panel-head"><div><p className="eyebrow">Media reliability</p><h2 style={{ marginTop: 6 }}>Asset health</h2><p className="muted" style={{ fontSize: '.84rem' }}>Storage mode: <strong>{mediaHealth?.mode || '…'}</strong> · {mediaHealth?.total ?? 0} referenced uploads · {mediaHealth?.missing?.length ?? 0} missing locally.</p></div><Icon name="shield" size={20} /></div>
+          {!mediaHealth ? <p className="muted">Checking uploads…</p> : mediaHealth.missing.length === 0 ? (
+            <p className="notice notice--success">All referenced uploaded images are available{mediaHealth.mode === 'r2' ? ' (R2 storage mode)' : ''}.</p>
+          ) : (
+            <div className="notice notice--warning" style={{ flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+              <strong>{mediaHealth.missing.length} uploaded image(s) are missing from local storage.</strong>
+              <p className="muted" style={{ fontSize: '.82rem' }}>In production configure MEDIA_STORAGE=r2 and run <code>node backend/scripts/syncUploadsToR2.js</code> to migrate existing files. Storefront images use a safe fallback until repaired.</p>
+              <ul style={{ paddingLeft: 18, margin: 0, fontSize: '.82rem' }}>
+                {mediaHealth.missing.slice(0, 20).map((m: any) => <li key={m.url}><code>{m.url}</code> — {m.owners.join(', ')}</li>)}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
