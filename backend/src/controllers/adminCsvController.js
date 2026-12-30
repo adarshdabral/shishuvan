@@ -6,7 +6,7 @@ import { Category } from '../models/Category.js';
 import { InventoryMovement } from '../models/InventoryMovement.js';
 import { ActivityLog } from '../models/ActivityLog.js';
 import { HttpError } from '../utils/httpError.js';
-import { AGE_GROUP_LABELS, ALL_AGES_LABEL, parseAgeGroupList } from '../lib/ageGroups.js';
+import { MAX_AGE_GROUPS_PER_PRODUCT, parseAgeGroupList } from '../lib/ageGroups.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 
 function slugify(s) { return String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
@@ -126,7 +126,7 @@ export async function importProductsCsv(req, res) {
 
       const { labels: ageGroups, invalid: invalidAgeGroups } = parseAgeGroupList(row.ageGroups);
       if (invalidAgeGroups.length) {
-        throw new Error(`Invalid ageGroups: ${invalidAgeGroups.join(', ')}. Allowed: ${AGE_GROUP_LABELS.join(', ')}`);
+        throw new Error(`Invalid ageGroups: ${invalidAgeGroups.join(', ')}. Labels must be non-empty, unique ignoring case, at most 40 characters, and contain no comma, pipe, or semicolon (maximum ${MAX_AGE_GROUPS_PER_PRODUCT}).`);
       }
       const specs = [];
       if (String(row.specifications || '').trim()) {

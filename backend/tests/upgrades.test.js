@@ -160,9 +160,19 @@ test('category merchandising: append new categories, reorder persistently and hi
   await req(`/api/admin/categories/${ids[2]}`, { method: 'PUT', cookie: adminCookie, json: { isActive: true } });
 });
 
-test('specifications, age groups validation and variant-attribute search', async () => {
-  const invalidAge = await req('/api/admin/products', { method: 'POST', cookie: adminCookie, json: productPayload({ ageGroups: ['0–3M', '99–100Y'] }) });
-  assert.equal(invalidAge.status, 400);
+test('custom age groups validate, filter, and coexist with predefined labels', async () => {
+  for (const invalidGroups of [
+    [''],
+    ['Preemie', ' preemie '],
+    ['x'.repeat(41)],
+  ]) {
+    const invalid = await req('/api/admin/products', {
+      method: 'POST',
+      cookie: adminCookie,
+      json: productPayload({ ageGroups: invalidGroups }),
+    });
+    assert.equal(invalid.status, 400);
+  }
 
   const created = await req('/api/admin/products', {
     method: 'POST', cookie: adminCookie,
@@ -178,6 +188,43 @@ test('specifications, age groups validation and variant-attribute search', async
   assert.equal(created.status, 201, JSON.stringify(created.data));
   assert.deepEqual(created.data.product.ageGroups, ['0–3M', '6–9M', '2–3Y']);
   const productId = created.data.product._id;
+
+  const customProduct = await req('/api/admin/products', {
+    method: 'POST',
+    cookie: adminCookie,
+    json: productPayload({
+      name: 'Custom Age Labels Product',
+      ageGroups: ['Preemie', 'Toddler 2+'],
+      variants: [{
+        sku: 'CUSTOM-AGE-01',
+        ageGroupLabel: 'Preemie',
+        minAgeMonths: 0,
+        maxAgeMonths: 3,
+        price: 499,
+        stock: 5,
+      }],
+    }),
+  });
+  assert.equal(customProduct.status, 201, JSON.stringify(customProduct.data));
+  assert.deepEqual(customProduct.data.product.ageGroups, ['Preemie', 'Toddler 2+']);
+  const customProductId = customProduct.data.product._id;
+  const customAdminMeta = await req('/api/admin/age-groups', { cookie: adminCookie });
+  assert.ok(customAdminMeta.data.selectableAgeGroups.includes('Preemie'));
+  const customPublicMeta = await req('/api/catalog/filters/meta');
+  assert.ok(customPublicMeta.data.selectableAgeGroups.includes('Toddler 2+'));
+  const customFilter = await req('/api/catalog/products?ageGroup=preemie');
+  assert.ok(customFilter.data.products.some((product) => product._id === customProductId));
+  const customAdminFilter = await req('/api/admin/products?ageGroup=Preemie', { cookie: adminCookie });
+  assert.ok(customAdminFilter.data.products.some((product) => product._id === customProductId));
+  const customDetail = await req('/api/catalog/products/custom-age-labels-product?ageGroup=Preemie');
+  assert.equal(customDetail.status, 200);
+  assert.equal(customDetail.data.variants.length, 1);
+  const updatedCustom = await req(`/api/admin/products/${customProductId}`, {
+    method: 'PUT',
+    cookie: adminCookie,
+    json: { ageGroups: ['Toddler 2+', 'Special care'] },
+  });
+  assert.deepEqual(updatedCustom.data.product.ageGroups, ['Toddler 2+', 'Special care']);
 
   const detail = await req('/api/catalog/products/muslin-wonder-wrap');
   assert.equal(detail.status, 200);

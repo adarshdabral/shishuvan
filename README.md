@@ -1,6 +1,6 @@
 # Shishuvan Store — Babycare E-commerce Platform
 
-Production-ready babycare e-commerce platform for **Shishuvan Store** with a Next.js storefront/admin UI, an Express API, MongoDB/Mongoose data layer, JWT auth, and server-side Razorpay payment integration.
+Babycare e-commerce platform for **Shishuvan Store** with a Next.js storefront/admin UI, an Express API, MongoDB/Mongoose data layer, JWT auth, and server-side Cashfree Hosted Web Checkout.
 
 ## Stack
 
@@ -9,7 +9,7 @@ Production-ready babycare e-commerce platform for **Shishuvan Store** with a Nex
 - **Database:** MongoDB + Mongoose
 - **Auth:** JWT (access + refresh tokens in HttpOnly cookies), bcrypt password hashing
 - **API:** REST (`/api/*`)
-- **Payments:** Razorpay (server-side order creation, HMAC signature verification, amount reconciliation, signed webhooks)
+- **Payments:** Cashfree Hosted Web Checkout (server-side order creation and verification, signed webhooks); legacy Razorpay refund support for historical payments
 
 ## Project structure
 
@@ -34,7 +34,7 @@ frontend/   # Next.js storefront + admin dashboard + Playwright E2E
 ### Admin
 - Dashboard KPIs, inventory movements, CSV import, customer directory, order/payment reconciliation.
 - Discounts/coupons, store settings, catalog/CMS management.
-- **Homepage editor** (`/admin/home`): edit every landing-page section (hero, marquee, age stages, category tiles, seasonal highlight heading, scroll showcase, featured heading/CTA, brand-story chapters, promise values, testimonial/FAQ headings, closing CTA, newsletter, social/WhatsApp/announcement links).
+- **Homepage editor** (`/admin/home`): edit landing-page sections (hero, marquee, category tiles, seasonal highlight heading, scroll showcase, featured heading/CTA, brand-story chapters, promise values, testimonial/FAQ headings, closing CTA, newsletter, social/WhatsApp/announcement links).
 - **Content CMS** (`/admin/cms`): manage carousel items, FAQs, testimonials, and featured product selections.
 
 ## Local setup
@@ -78,12 +78,12 @@ The seed script is idempotent (safe to re-run; does not reset passwords) and ref
 ## Homepage CMS editing guide
 
 1. Sign in as admin and open **Admin → Homepage Editor** (`/admin/home`).
-2. Pick a section tab (Hero, Marquee, Age stages, Categories, Highlights, Showcase, Featured, Brand story, Values, Testimonials, FAQs, Closing CTA, Newsletter, Links & bar).
+2. Pick a section tab (Hero, Marquee, Categories, Highlights, Showcase, Featured, Brand story, Values, Testimonials, FAQs, Closing CTA, Newsletter, Links & bar).
 3. Edit text, CTAs, links, or images.
    - Images accept a site-relative path (`/images/...` or uploaded `/uploads/...`) or an `https://` URL.
    - Links accept site-relative paths (`/shop?...`), `#anchors`, or `https://` URLs.
    - Use **Upload image** to upload a validated image (jpg/png/webp/gif/avif); local development keeps `/uploads/...` paths, while production returns immutable Cloudflare R2 URLs.
-4. For repeatable sections (stages, category tiles, showcase cards, story chapters, value cards, trust badges, marquee phrases) use **Add / Remove / ↑ / ↓**.
+4. For repeatable sections (category tiles, showcase cards, story chapters, value cards, trust badges, marquee phrases) use **Add / Remove / ↑ / ↓**.
 5. Click **Save homepage**. The public homepage reads the same content from `GET /api/catalog/landing` (`home` field) and updates on reload.
 6. Use **Reset to defaults** to restore the original seeded homepage content.
 7. Carousel items, FAQ Q&A rows, testimonial rows, and featured-product selection are managed in **Admin → Content (CMS)** (`/admin/cms`).
@@ -92,22 +92,23 @@ Notes:
 - The `/api/catalog/landing` contract is additive: existing `carousel`, `featuredProducts`, `testimonials`, and `faqs` fields remain unchanged.
 - Homepage content is validated server-side (Zod, strict keys, safe URLs, bounded lengths/counts) and uses optimistic concurrency (`revision`) to prevent accidental overwrites.
 
-## Payments (Razorpay)
+## Payments (Cashfree)
 
-Checkout uses a server-side payment flow:
+New orders use Cashfree Hosted Web Checkout. Checkout uses a server-side payment flow:
 
-1. `POST /api/orders/checkout` validates cart, stock, and totals, reserves stock, creates a provider order for the exact amount, and returns the public key ID plus order/payment metadata (`idempotencyKey` prevents duplicate checkouts).
-2. The browser completes payment, then `POST /api/orders/:id/verify-payment` verifies the HMAC-SHA256 signature on `order_id|payment_id`, fetches the payment server-side, and reconciles order ID, amount, currency, and captured status before marking the order paid/confirmed.
-3. `POST /api/orders/:id/fail-payment` releases reserved stock and coupon usage; `POST /api/orders/:id/retry-payment` re-reserves stock and creates a fresh provider order on the same order record.
-4. `POST /api/webhooks/razorpay` verifies the `X-Razorpay-Signature` HMAC-SHA256 against the raw request body using `RAZORPAY_WEBHOOK_SECRET` and reconciles payment events asynchronously.
+1. `POST /api/orders/checkout` validates the cart, stock, and total; reserves stock; creates an internal order; then creates a Cashfree payment session for the exact total. It returns the `paymentSessionId` and public payment metadata. `idempotencyKey` prevents duplicate checkout orders.
+2. The browser opens the Cashfree JavaScript SDK hosted checkout. The return URL is not treated as proof of payment. The app polls the internal order while the server verifies the payment with Cashfree.
+3. `POST /api/orders/verify-payment` fetches payment state server-side and checks provider order ID, amount, currency, and success status before marking the order paid/confirmed. `POST /api/orders/fail-payment` releases reserved stock/coupon usage; `POST /api/orders/retry-payment` re-reserves and creates a new payment session for the same order.
+4. `POST /api/webhooks/cashfree` verifies `x-webhook-signature` and `x-webhook-timestamp` against the raw request body, checks amount/currency, and applies success/failure events idempotently.
+5. Admin refunds can be provider-backed through Cashfree or recorded as offline settlements with a reference. Historical Razorpay payments retain their legacy refund path; there is no Razorpay webhook route.
 
 Operational environment variables:
 - **Persistent media (Cloudflare R2 required in production):** set `MEDIA_STORAGE=r2` (default when `NODE_ENV=production`) plus `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_BASE_URL`. Every admin upload is stored in R2 and returns an absolute public URL that is saved in the database, so the asset appears across the whole website for all users and survives restarts/redeploys. Production startup fails fast if R2 variables are missing. Run `node backend/scripts/syncUploadsToR2.js` to copy existing local `/uploads` files into R2. Local disk storage (`MEDIA_STORAGE=local` or development/test default) is only for development and tests.
-- **Payments (optional until configured):** live Razorpay requires `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. When unset, checkout fails cleanly with HTTP 503 before reserving stock and the storefront shows "Payments temporarily unavailable".
+- **Payments (optional until configured):** configure `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_WEBHOOK_SECRET`, and `CASHFREE_ENV=sandbox|production` on the backend. `CASHFREE_RETURN_URL` and `CASHFREE_NOTIFY_URL` are optional. The older `CASHFREE_CLIENT_ID` and `CASHFREE_CLIENT_SECRET` names remain accepted as aliases. Without credentials, checkout returns HTTP 503 before reserving stock and the storefront shows "Payments temporarily unavailable".
 - **Notifications (optional until configured):** `NOTIFICATION_WEBHOOK_URL` enables external customer email/SMS and password-reset delivery. When unset, notifications stay in the in-app inbox and staff can reset passwords from **Admin → Users & Access**.
 - `node backend/scripts/backfillAgeGroups.js --dry-run` / `--apply` / `--revert`: derive or revert global age-group tags from verified variant age ranges.
 
-Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` on the backend only. The public key ID is returned by the checkout endpoint; **never expose the key secret or webhook secret to the frontend**. In the payment provider dashboard, configure the webhook URL `https://<your-api-host>/api/webhooks/razorpay` and subscribe to `payment.captured`, `payment.failed`, and relevant order events. Customer-facing checkout copy is ShishuVan-branded and does not mention the gateway name.
+Set the Cashfree app ID, secret key, and webhook secret on the backend only; no Cashfree secret is exposed to the frontend. In the Cashfree dashboard, configure the webhook URL `https://<your-api-host>/api/webhooks/cashfree` and subscribe to the payment success, payment failed, and user-dropped events handled by the API. Customer-facing checkout copy is ShishuVan-branded and does not mention the gateway name.
 
 In `NODE_ENV=test`, a simulated adapter runs with no external calls or secrets sent to the browser so automated tests can cover checkout, verification, failure, retry, and webhooks.
 
@@ -120,7 +121,7 @@ npm run check:prod
 npm run check:prod -- --url https://your-api.onrender.com
 ```
 
-The preflight fails on missing/placeholder or reused JWT secrets, insecure cookie config, non-HTTPS client URL, localhost Mongo URI in production, missing `MEDIA_STORAGE=r2`/R2 credentials, or the legacy Cashfree flag being enabled. It warns (without failing) when live payments or external notifications are not configured yet. Live mode (`--url`) also checks `/api/health/ready` and confirms homepage CMS content is seeded.
+The preflight fails on missing/placeholder or reused JWT secrets, insecure cookie config, non-HTTPS client URL, localhost Mongo URI in production, and missing `MEDIA_STORAGE=r2`/R2 credentials. It warns (without failing) when live Cashfree payments or external notifications are not configured yet. Live mode (`--url`) also checks `/api/health/ready` and confirms homepage CMS content is seeded.
 
 ## Tests and checks
 
@@ -184,10 +185,11 @@ Do not set `NEXT_PUBLIC_API_URL` to the Render URL in production. That makes bro
   - `MEDIA_STORAGE=r2`
   - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`
   - `R2_PUBLIC_BASE_URL=https://<public-media-domain>` (HTTPS custom domain attached to the R2 bucket)
-  - `RAZORPAY_KEY_ID=<provider public key ID>`
-  - `RAZORPAY_KEY_SECRET=<provider key secret>` (backend only)
-  - `RAZORPAY_WEBHOOK_SECRET=<webhook secret set in the provider dashboard>`
-  - In the provider dashboard, set the webhook URL to `https://shishuvan.onrender.com/api/webhooks/razorpay` and subscribe to `payment.captured` and `payment.failed` events
+  - `CASHFREE_APP_ID=<Cashfree app ID>`
+  - `CASHFREE_SECRET_KEY=<Cashfree secret>` (backend only)
+  - `CASHFREE_WEBHOOK_SECRET=<webhook secret set in the provider dashboard>` (backend only)
+  - `CASHFREE_ENV=production` (use `sandbox` for sandbox credentials)
+  - In the Cashfree dashboard, set the webhook URL to `https://shishuvan.onrender.com/api/webhooks/cashfree` and subscribe to payment success, payment failed, and user-dropped events
   - override `ADMIN_SEED_PASSWORD` / `CUSTOMER_SEED_PASSWORD` before seeding production
 
 #### Cloudflare R2 media setup
@@ -224,4 +226,4 @@ After deploy:
 - CORS origins are driven by `CLIENT_URL` / `CLIENT_URLS` (exact allowlist, credentials enabled); never use `*`.
 - Uploads are MIME + magic-byte validated and served with nosniff/immutable headers.
 - CMS URLs are allowlisted to safe site-relative or `https://` targets.
-- Razorpay secrets stay on the backend; browser requests carry only the public key ID and a short-lived server-created order reference. Signatures are validated with constant-time comparison and payment amounts are reconciled against the order total.
+- Cashfree secrets stay on the backend; browser requests receive only the hosted-checkout session ID and public payment metadata. The server verifies payment status with Cashfree and validates signed webhooks; legacy Razorpay credentials are only needed if refunding historical Razorpay payments.

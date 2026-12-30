@@ -18,7 +18,7 @@ export default function WishlistPage() {
         {!ids ? <LoadingState label="Loading saved items…" /> : items.length === 0 ? (
           <div className="card"><EmptyState icon="heart" title="Nothing saved yet" description="Tap the heart on any product to keep it close while you browse." action={<Link href="/shop" className="btn btn-primary">Explore the shop</Link>} /></div>
         ) : (
-          <div className="product-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 18 }}>
+          <div className="product-grid wishlist-product-grid">
             {items.map((item: any) => (
               <article key={item.productId} className="card" style={{ overflow: 'hidden' }}>
                 <Link href={item.slug ? `/product/${item.slug}` : '/shop'}>
@@ -32,6 +32,10 @@ export default function WishlistPage() {
           </div>
         )}
       </div>
+      <style jsx>{`
+        .wishlist-product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; }
+        @media (max-width: 520px) { .wishlist-product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
+      `}</style>
     </div>
   );
 }

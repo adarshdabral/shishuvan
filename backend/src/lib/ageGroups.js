@@ -1,6 +1,4 @@
-// Global, store-wide age group attribute.
-// These are the ONLY permitted predefined age groups for the entire e-commerce store.
-// They are a product-level attribute, independent of product categories.
+// Built-in age group presets. Products may also use admin-defined labels.
 // Variants still carry their own age range (minAgeMonths/maxAgeMonths) for pricing & stock.
 export const AGE_GROUPS = Object.freeze([
   { label: '0–3M', minAgeMonths: 0, maxAgeMonths: 3 },
@@ -19,47 +17,86 @@ export const AGE_GROUPS = Object.freeze([
 // visible under any age filter. It is a manual admin choice only and is never
 // auto-derived from variant age ranges.
 export const ALL_AGES_LABEL = 'All Ages';
+export const AGE_GROUP_LABEL_MAX_LENGTH = 40;
+export const MAX_AGE_GROUPS_PER_PRODUCT = 20;
 
 export const AGE_GROUP_LABELS = Object.freeze([
   ...AGE_GROUPS.map((g) => g.label),
   ALL_AGES_LABEL,
 ]);
 
-// Lookup label -> { min, max } for range-based overlap calculations.
+// Built-in labels map to ranges for variant overlap calculations.
 export const AGE_GROUP_RANGES = Object.freeze({
   ...Object.fromEntries(AGE_GROUPS.map((g) => [g.label, { min: g.minAgeMonths, max: g.maxAgeMonths }])),
   [ALL_AGES_LABEL]: { min: 0, max: 240 },
 });
 
 export function isValidAgeGroup(value) {
-  return AGE_GROUP_LABELS.includes(value);
+  return normalizeAgeGroupLabel(value) !== null;
 }
 
-// "All Ages" is a universal selection: combining it with specific stages is
-// redundant, so normalize any selection containing it to just ["All Ages"].
+export function normalizeAgeGroupLabel(value) {
+  if (typeof value !== 'string') return null;
+  const label = value.trim().replace(/\s+/g, ' ');
+  if (!label || label.length > AGE_GROUP_LABEL_MAX_LENGTH || /[,|;]/.test(label)) return null;
+  return label.toLowerCase() === ALL_AGES_LABEL.toLowerCase() ? ALL_AGES_LABEL : label;
+}
+
+// "All Ages" is universal: combining it with specific labels is redundant.
 export function normalizeAgeGroupSelection(labels) {
   const list = Array.isArray(labels) ? labels : [];
-  const unique = [...new Set(list.filter((label) => AGE_GROUP_LABELS.includes(label)))];
-  return unique.includes(ALL_AGES_LABEL) ? [ALL_AGES_LABEL] : unique;
+  const unique = [];
+  const seen = new Set();
+  for (const rawLabel of list) {
+    const label = normalizeAgeGroupLabel(rawLabel);
+    if (!label || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    unique.push(label);
+  }
+  return unique.some((label) => label === ALL_AGES_LABEL) ? [ALL_AGES_LABEL] : unique;
 }
 
-// Parse a delimited list of age groups from CSV/API input, rejecting any
-// arbitrary value so the predefined store-wide list is the only source of truth.
+// Parse CSV age labels, preserving custom values while reporting malformed or
+// case-insensitive duplicate entries.
 export function parseAgeGroupList(value) {
   if (value == null || value === '') return { labels: [], invalid: [] };
   const raw = Array.isArray(value) ? value : String(value).split(/[,|;]/);
   const labels = [];
   const invalid = [];
+  const seen = new Set();
   for (const entry of raw) {
-    const label = String(entry || '').trim();
-    if (!label) continue;
-    if (AGE_GROUP_LABELS.includes(label)) {
-      if (!labels.includes(label)) labels.push(label);
-    } else {
-      invalid.push(label);
+    const original = String(entry ?? '').trim();
+    const label = normalizeAgeGroupLabel(original);
+    if (!label) {
+      invalid.push(original || '(empty)');
+      continue;
+    }
+    const key = label.toLowerCase();
+    if (seen.has(key)) invalid.push(label);
+    else {
+      seen.add(key);
+      labels.push(label);
     }
   }
-  return { labels: normalizeAgeGroupSelection(labels), invalid };
+  if (labels.length > MAX_AGE_GROUPS_PER_PRODUCT) {
+    invalid.push(...labels.slice(MAX_AGE_GROUPS_PER_PRODUCT));
+  }
+  return {
+    labels: normalizeAgeGroupSelection(labels.slice(0, MAX_AGE_GROUPS_PER_PRODUCT)),
+    invalid,
+  };
+}
+
+export function getAdditionalAgeGroupLabels(values) {
+  const seen = new Set(AGE_GROUP_LABELS.map((label) => label.toLowerCase()));
+  return [...new Set((values || [])
+    .map(normalizeAgeGroupLabel)
+    .filter((label) => {
+      if (!label || seen.has(label.toLowerCase())) return false;
+      seen.add(label.toLowerCase());
+      return true;
+    }))]
+    .sort((a, b) => a.localeCompare(b));
 }
 
 // Derive global age groups strictly from verified variant age ranges:

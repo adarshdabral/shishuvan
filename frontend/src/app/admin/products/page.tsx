@@ -164,10 +164,12 @@ export default function AdminProductsPage() {
         throw new Error('The server returned an invalid image upload response.');
       }
       const additions = res.files.map((file, index) => {
-        if (!file?.url || !/^https?:\/\//i.test(file.url)) {
-          throw new Error('The server returned an invalid image URL.');
+        const url = typeof file?.url === 'string' ? file.url : '';
+        const validLocalPath = /^\/uploads\/[A-Za-z0-9_%.-]+$/.test(url) && !url.includes('..');
+        if (!url || (!/^https?:\/\//i.test(url) && !validLocalPath)) {
+          throw new Error('The server returned an invalid image URL. Expected a public HTTP(S) URL or a local /uploads path.');
         }
-        return { url: file.url, alt: file.originalName || files[index].name, isPrimary: false, sortOrder: existing.length + index };
+        return { url, alt: file.originalName || files[index].name, isPrimary: false, sortOrder: existing.length + index };
       });
       await api(`/admin/products/${p._id}`, { method: 'PUT', json: { images: [...existing, ...additions] } });
       setMsg(`Uploaded ${files.length} image(s) for ${p.name}. The new images are now live across the site.`);

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import { uploadFiles } from '@/lib/api';
+import { uploadFilesWithProgress } from '@/lib/api';
 
 export type ProductImage = {
   url: string;
@@ -43,6 +43,7 @@ function isUsableImageUrl(value: string) {
 export function ProductImageEditor({ images, altText, onChange, onBusyChange }: Props) {
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
 
   const setUploading = (value: boolean) => {
@@ -66,8 +67,11 @@ export function ProductImageEditor({ images, altText, onChange, onBusyChange }: 
     }
 
     setUploading(true);
+    setProgress(0);
     try {
-      const response = await uploadFiles<{ files?: Array<{ url?: string; originalName?: string }> }>('/admin/uploads/images', files);
+      const response = await uploadFilesWithProgress<{ files?: Array<{ url?: string; originalName?: string }> }>(
+        '/admin/uploads/images', files, setProgress
+      );
       if (!Array.isArray(response.files) || response.files.length !== files.length) {
         throw new Error('The server returned an invalid image upload response.');
       }
@@ -82,6 +86,7 @@ export function ProductImageEditor({ images, altText, onChange, onBusyChange }: 
       setError(uploadError instanceof Error ? uploadError.message : 'Image upload failed.');
     } finally {
       setUploading(false);
+      setProgress(0);
     }
   };
 
@@ -114,7 +119,7 @@ export function ProductImageEditor({ images, altText, onChange, onBusyChange }: 
       <p className="label">Product images</p>
       <div className="admin-toolbar" style={{ alignItems: 'center' }}>
         <label className="admin-upload">
-          {busy ? 'Uploading…' : 'Upload images'}
+          {busy ? `Uploading… ${progress}%` : 'Upload images'}
           <input
             type="file"
             accept="image/jpeg,image/png,image/webp,image/gif,image/avif"

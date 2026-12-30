@@ -95,8 +95,8 @@ export const env = {
   customerSeedPassword: process.env.CUSTOMER_SEED_PASSWORD || 'Customer@12345',
   // Cashfree Hosted Web Checkout (new orders). Legacy Razorpay keys are kept
   // only for historical order/payment records and admin-assisted refunds.
-  cashfreeClientId: process.env.CASHFREE_CLIENT_ID || '',
-  cashfreeClientSecret: process.env.CASHFREE_CLIENT_SECRET || '',
+  cashfreeClientId: process.env.CASHFREE_APP_ID || process.env.CASHFREE_CLIENT_ID || '',
+  cashfreeClientSecret: process.env.CASHFREE_SECRET_KEY || process.env.CASHFREE_CLIENT_SECRET || '',
   cashfreeWebhookSecret: process.env.CASHFREE_WEBHOOK_SECRET || '',
   cashfreeEnv: process.env.CASHFREE_ENV || (nodeEnv === 'production' ? 'production' : 'sandbox'),
   cashfreeReturnUrl: process.env.CASHFREE_RETURN_URL || '',

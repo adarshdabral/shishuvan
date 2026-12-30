@@ -190,6 +190,22 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
         .pcard-stepper button:disabled { opacity: .45; cursor: not-allowed; }
         .pcard-stepper span { min-width: 22px; text-align: center; font-weight: 700; font-size: .9rem; }
         .pcard-error { font-size: .76rem; color: var(--rose); }
+        @media (max-width: 520px) {
+          .pcard { border-radius: 16px; }
+          .pcard-body { padding: 10px 11px 12px; gap: 5px; }
+          .pcard-meta { flex-wrap: wrap; gap: 4px; font-size: .64rem; letter-spacing: .02em; }
+          .pcard-name { font-size: .9rem; line-height: 1.25; overflow-wrap: anywhere; }
+          .pcard-sub { font-size: .72rem; }
+          .pcard-age-groups, .pcard-ages { gap: 4px; }
+          .age-tag, .age-chip { padding: 3px 7px; font-size: .64rem; }
+          .pcard-bottom { gap: 6px; }
+          .pcard-price { font-size: 1rem; }
+          .pcard-stock { font-size: .65rem; }
+          .pcard-add { width: 36px; height: 36px; min-height: 36px; border-radius: 11px; }
+          .pcard-stepper { gap: 2px; }
+          .pcard-stepper button { width: 27px; }
+          .pcard-wish { width: 34px; height: 34px; min-height: 34px; top: 8px; right: 8px; }
+        }
       `}</style>
     </article>
   );

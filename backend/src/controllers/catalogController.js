@@ -9,7 +9,14 @@ import { HttpError } from '../utils/httpError.js';
 import { getActiveAutomaticDiscountForItem } from '../services/discountService.js';
 import { getStoreSettings, toPublicSettings } from '../services/settingsService.js';
 import { getPublicHomeContent } from '../services/homeContentService.js';
-import { AGE_GROUPS, AGE_GROUP_LABELS, AGE_GROUP_RANGES, ALL_AGES_LABEL, normalizeAgeGroupSelection } from '../lib/ageGroups.js';
+import {
+  AGE_GROUPS,
+  AGE_GROUP_LABELS,
+  AGE_GROUP_RANGES,
+  ALL_AGES_LABEL,
+  getAdditionalAgeGroupLabels,
+  normalizeAgeGroupSelection,
+} from '../lib/ageGroups.js';
 
 function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -35,8 +42,8 @@ function normalizeAgeGroups(value) {
   const labels = raw.map((v) => {
     const s = String(v).trim();
     return LEGACY_AGE_ALIASES[s.toLowerCase()] || s;
-  }).filter(Boolean);
-  return normalizeAgeGroupSelection(labels.filter((label) => AGE_GROUP_LABELS.includes(label)));
+  });
+  return normalizeAgeGroupSelection(labels);
 }
 
 function parseAgeGroup(label) {
@@ -87,17 +94,65 @@ export async function listProducts(req, res) {
   const requestedAgeGroups = normalizeAgeGroups(ageGroup);
   const rawAge = ageGroup ? (Array.isArray(ageGroup) ? ageGroup.join(',') : String(ageGroup)).trim() : '';
   const universalOnly = requestedAgeGroups.length === 1 && requestedAgeGroups[0] === ALL_AGES_LABEL;
+  const customAgeGroups = requestedAgeGroups.filter((label) => !AGE_GROUP_RANGES[label]);
   let ageVariantExpr = null;
   if (requestedAgeGroups.length) {
     // Global age groups are structured product attributes; support multiple selections.
     // Products marked "All Ages" always match, regardless of their variant ranges.
     if (!universalOnly) {
-      productMatch.ageGroups = { $in: [...requestedAgeGroups, ALL_AGES_LABEL] };
+      const ageGroupQuery = {
+        $or: [{
+          ageGroups: {
+            $in: [
+              ...requestedAgeGroups.map((label) => AGE_GROUP_LABELS.includes(label)
+                ? label
+                : new RegExp(`^${escapeRegex(label)}$`, 'i')),
+              ALL_AGES_LABEL,
+            ],
+          },
+        }],
+      };
+      if (customAgeGroups.length) {
+        const matchingLegacyVariantProducts = await ProductVariant.distinct('product', {
+          isActive: true,
+          ageGroupLabel: { $in: customAgeGroups.map((label) => new RegExp(`^${escapeRegex(label)}$`, 'i')) },
+        });
+        if (matchingLegacyVariantProducts.length) {
+          ageGroupQuery.$or.push({ _id: { $in: matchingLegacyVariantProducts } });
+        }
+      }
+      if (productMatch.$or) {
+        productMatch.$and = [{ $or: productMatch.$or }, ageGroupQuery];
+        delete productMatch.$or;
+      } else {
+        Object.assign(productMatch, ageGroupQuery);
+      }
       const ranges = requestedAgeGroups.map(parseAgeGroup).filter(Boolean);
-      if (ranges.length) {
+      if (ranges.length || customAgeGroups.length) {
+        const customProductTagExpr = customAgeGroups.length
+          ? {
+            $gt: [{
+              $size: {
+                $filter: {
+                  input: '$$productAges',
+                  as: 'age',
+                  cond: {
+                    $or: customAgeGroups.map((label) => ({
+                      $regexMatch: { input: '$$age', regex: `^${escapeRegex(label)}$`, options: 'i' },
+                    })),
+                  },
+                },
+              },
+            }, 0],
+          }
+          : null;
         ageVariantExpr = {
           $or: [
-            { $cond: ['$$universalOnly', true, { $in: [ALL_AGES_LABEL, '$$productAges'] }] },
+            { $in: [ALL_AGES_LABEL, '$$productAges'] },
+            ...(customProductTagExpr ? [customProductTagExpr] : []),
+            ...customAgeGroups.map((label) => ({
+              $regexMatch: { input: { $ifNull: ['$ageGroupLabel', ''] }, regex: `^${escapeRegex(label)}$`, options: 'i' },
+            })),
             ...ranges.map((r) => ({ $and: [
               { $lte: ['$minAgeMonths', r.max] },
               { $gte: ['$maxAgeMonths', r.min] },
@@ -234,10 +289,17 @@ export async function getProductBySlug(req, res) {
     const pricing = await getActiveAutomaticDiscountForItem({ product, variant: v });
     return { ...v.toObject(), effectivePrice: pricing.unitPrice, discountName: pricing.discountName };
   }));
-  const effectiveVariants = !product.ageGroups.includes(ALL_AGES_LABEL) && requestedAge.length
+  const productHasSelectedCustomAge = requestedAge.some((label) =>
+    !AGE_GROUP_RANGES[label] && product.ageGroups.some((age) => age.toLowerCase() === label.toLowerCase())
+  );
+  const effectiveVariants = !product.ageGroups.includes(ALL_AGES_LABEL)
+    && requestedAge.length
+    && !productHasSelectedCustomAge
     ? variantsWithPricing.filter((v) => requestedAge.some((label) => {
         const range = parseAgeGroup(label);
-        return range && v.minAgeMonths <= range.max && v.maxAgeMonths >= range.min;
+        return range
+          ? v.minAgeMonths <= range.max && v.maxAgeMonths >= range.min
+          : v.ageGroupLabel?.toLowerCase() === label.toLowerCase();
       }))
     : variantsWithPricing;
 
@@ -295,22 +357,24 @@ export async function getPublicSettings(_req, res) {
 }
 
 export async function getFilterMeta(_req, res) {
-  const [categories, priceAgg] = await Promise.all([
+  const [categories, priceAgg, storedAgeGroups] = await Promise.all([
     Category.find({ isActive: true }).sort({ sortOrder: 1, name: 1 }).select('name slug image sortOrder'),
     ProductVariant.aggregate([
       { $match: { isActive: true } },
       { $lookup: { from: 'products', localField: 'product', foreignField: '_id', as: 'product' } },
       { $match: { 'product.0.isActive': true, 'product.0.isArchived': { $ne: true } } },
       { $group: { _id: null, minPrice: { $min: '$price' }, maxPrice: { $max: '$price' } } }
-    ])
+    ]),
+    Product.distinct('ageGroups', { isActive: true, isArchived: { $ne: true } }),
   ]);
+  const selectableAgeGroups = [...AGE_GROUP_LABELS, ...getAdditionalAgeGroupLabels(storedAgeGroups)];
   res.json({
     success: true,
     categories,
     ageGroups: AGE_GROUPS,
     predefinedAgeGroups: AGE_GROUPS.map((g) => g.label),
     allAgesLabel: ALL_AGES_LABEL,
-    selectableAgeGroups: AGE_GROUP_LABELS,
+    selectableAgeGroups,
     priceRange: priceAgg[0] || { minPrice: 0, maxPrice: 0 },
     genders: ['boys', 'girls', 'unisex'],
   });

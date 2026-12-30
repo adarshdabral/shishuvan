@@ -4,12 +4,11 @@ import path from 'path';
 import os from 'os';
 import { randomBytes } from 'crypto';
 import { Category } from '../models/Category.js';
-import { AGE_GROUPS, AGE_GROUP_LABELS, ALL_AGES_LABEL } from '../lib/ageGroups.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { dashboard } from '../controllers/adminController.js';
 import {
-  listCategories, createCategory, updateCategory, deleteCategory, reorderCategories,
+  listCategories, listAgeGroups, createCategory, updateCategory, deleteCategory, reorderCategories,
   listProducts, getProduct, createProduct, updateProduct, deleteProduct,
   archiveProduct, restoreProduct, bulkUpdateProducts, rederiveAgeGroups,
   createVariant, updateVariant, deleteVariant, listInventory, adjustInventory, listInventoryMovements,
@@ -88,12 +87,7 @@ router.get('/dashboard', asyncHandler(dashboard));
 
 // Categories
 router.get('/categories', asyncHandler(listCategories));
-router.get('/age-groups', (_req, res) => res.json({
-  success: true,
-  ageGroups: AGE_GROUPS,
-  allAgesLabel: ALL_AGES_LABEL,
-  selectableAgeGroups: AGE_GROUP_LABELS,
-}));
+router.get('/age-groups', asyncHandler(listAgeGroups));
 router.post('/categories/reorder', asyncHandler(reorderCategories));
 router.post('/categories', asyncHandler(createCategory));
 router.put('/categories/:id', asyncHandler(updateCategory));

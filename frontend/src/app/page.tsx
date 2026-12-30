@@ -97,7 +97,7 @@ export default function HomePage() {
     : (products.length ? products.slice(0, 4) : FALLBACK_PRODUCTS);
   const baseCategories = home.categories.items.length ? home.categories.items : DEFAULT_HOME_CONTENT.categories.items;
   // Homepage tiles follow the admin-controlled global category display order and hide inactive categories.
-  const categories = catalogCategories.length
+  const configuredCategories = catalogCategories.length
     ? baseCategories
         .filter((c: any) => catalogCategories.some((cc: any) => cc.slug === c.slug))
         .slice()
@@ -107,6 +107,16 @@ export default function HomePage() {
           return (ia < 0 ? Number.MAX_SAFE_INTEGER : ia) - (ib < 0 ? Number.MAX_SAFE_INTEGER : ib);
         })
     : baseCategories;
+  const categories = catalogCategories.length && !configuredCategories.length
+    ? catalogCategories.map((category: any) => ({
+        name: category.name,
+        slug: category.slug,
+        desc: category.description || '',
+        img: category.image || '',
+        tone: 'lilac' as const,
+        size: 'small' as const,
+      }))
+    : configuredCategories;
   const values = home.values.items.length ? home.values.items : DEFAULT_HOME_CONTENT.values.items;
   const words = home.marquee.length ? home.marquee : DEFAULT_HOME_CONTENT.marquee;
   const whatsapp = whatsappChatUrl(home.siteLinks.whatsappUrl);
@@ -439,7 +449,7 @@ export default function HomePage() {
           .section-block { padding: 52px 0; }
         }
         @media (max-width: 560px) {
-          .home-product-grid { grid-template-columns: 1fr; }
+          .home-product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
           .bento-grid { grid-template-columns: 1fr; grid-auto-rows: 210px; }
           .bento-tile.big, .bento-tile.wide { grid-column: span 1; grid-row: span 1; }
           .bento-tile { padding: 18px; }

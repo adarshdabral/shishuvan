@@ -292,7 +292,7 @@ function ShopInner() {
           .filter-close { display: grid; place-items: center; }
           .mobile-filter-btn { display: inline-flex; }
         }
-        @media (max-width: 520px) { .product-grid { grid-template-columns: 1fr; } .shop-search { border-radius: 18px; flex-wrap: wrap; } }
+        @media (max-width: 520px) { .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .shop-search { border-radius: 18px; flex-wrap: wrap; } }
       `}</style>
     </div>
   );

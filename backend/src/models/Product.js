@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { AGE_GROUP_LABELS } from '../lib/ageGroups.js';
+import { AGE_GROUP_LABEL_MAX_LENGTH } from '../lib/ageGroups.js';
 
 const imageSchema = new mongoose.Schema({
   url: { type: String, required: true },
@@ -15,7 +15,7 @@ const productSchema = new mongoose.Schema({
   shortDescription: { type: String, default: '' },
   category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
   gender: { type: String, enum: ['boys', 'girls', 'unisex'], default: 'unisex', index: true },
-  ageGroups: [{ type: String, enum: AGE_GROUP_LABELS, index: true }],
+  ageGroups: [{ type: String, trim: true, minlength: 1, maxlength: AGE_GROUP_LABEL_MAX_LENGTH, index: true }],
   ageGroupSource: { type: String, enum: ['manual', 'derived'], default: null },
   images: [imageSchema],
   specifications: [{ key: String, value: String }],

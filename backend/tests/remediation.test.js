@@ -161,16 +161,16 @@ test('global age groups: derivation, admin bulk operations and CSV columns', asy
     form.append('file', new Blob([csv], { type: 'text/csv' }), 'products.csv');
     return req(`/api/admin/csv/import?dryRun=${dryRun}`, { method: 'POST', cookie: adminCookie, body: form });
   };
-  const bad = await csvReq(makeCsv('0–3M|99Y', 'Fabric:Cotton'), true);
+  const bad = await csvReq(makeCsv('Preemie|preemie', 'Fabric:Cotton'), true);
   assert.equal(bad.status, 200, JSON.stringify(bad.data));
   assert.equal(bad.data.summary.failedRows, 1);
   assert.ok(bad.data.errors[0].message.includes('Invalid ageGroups'));
 
-  const good = await csvReq(makeCsv('0–3M|3–6M', 'Fabric:Muslin|Care:Wash cold'));
+  const good = await csvReq(makeCsv('Preemie|3–6M', 'Fabric:Muslin|Care:Wash cold'));
   assert.equal(good.status, 200, JSON.stringify(good.data));
   assert.equal(good.data.summary.importedRows, 1);
   const csvProduct = await models.Product.findOne({ slug: 'csv-romper' });
-  assert.deepEqual(csvProduct.ageGroups, ['0–3M', '3–6M']);
+  assert.deepEqual(csvProduct.ageGroups, ['Preemie', '3–6M']);
   assert.equal(csvProduct.ageGroupSource, 'manual');
   assert.equal(csvProduct.specifications.length, 2);
 });

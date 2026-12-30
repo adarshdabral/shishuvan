@@ -79,6 +79,53 @@ test.describe('storefront routes and quality', () => {
     expect(realErrors, realErrors.join('\n')).toEqual([]);
   });
 
+  test('homepage category tiles recover when CMS slugs no longer match active categories', async ({ page }) => {
+    await page.route('**/api/catalog/landing', route => route.fulfill({
+      json: {
+        success: true,
+        home: {
+          categories: {
+            eyebrow: 'Browse',
+            headingBefore: 'Shop ',
+            headingAccent: 'categories',
+            headingAfter: '',
+            ctaLabel: 'View all',
+            ctaLink: '/shop',
+            items: [{
+              name: 'Stale CMS category',
+              slug: 'renamed-category-old-slug',
+              desc: 'This category has been renamed.',
+              img: '',
+              tone: 'lilac',
+              size: 'small',
+            }],
+          },
+        },
+        carousel: [],
+        featuredProducts: [],
+        testimonials: [],
+        faqs: [],
+      },
+    }));
+    await page.route('**/api/catalog/categories', route => route.fulfill({
+      json: {
+        success: true,
+        categories: [
+          { _id: 'category-a', name: 'Current category A', slug: 'current-category-a', description: 'First active category', image: '', sortOrder: 0 },
+          { _id: 'category-b', name: 'Current category B', slug: 'current-category-b', description: 'Second active category', image: '', sortOrder: 1 },
+        ],
+      },
+    }));
+
+    await page.goto('/');
+    const tiles = page.locator('.bento-grid .bento-tile');
+    await expect(tiles).toHaveCount(2);
+    await expect(tiles.first().locator('h3')).toHaveText('Current category A');
+    await expect(tiles.first()).toHaveAttribute('href', '/shop?category=current-category-a');
+    await tiles.first().click();
+    await expect(page).toHaveURL(/\/shop\?category=current-category-a$/);
+  });
+
   test('core routes respond and render', async ({ page }) => {
     const routes = ['/', '/shop', '/cart', '/checkout', '/login', '/register', '/account'];
     for (const route of routes) {
@@ -202,7 +249,68 @@ test.describe('storefront routes and quality', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Open menu' }).click();
     await expect(page.locator('.mmenu a[href="/shop"]').first()).toHaveAttribute('aria-current', 'page');
-    await expect(page.locator('.mmenu a[href="/#campaign"]')).toBeVisible();
+    await expect(page.locator('.mmenu a[href="/#campaign"]')).toHaveCount(0);
+    await expect(page.locator('.main-nav a[href="/#campaign"]')).toContainText('Our Story');
+  });
+
+  test('age-stage shop widget is absent and mobile drawer links stay aligned across widths', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByText('Shop by Age', { exact: true })).toHaveCount(0);
+    await expect(page.locator('.age-strip, .mega-age-grid, .mmenu-chips')).toHaveCount(0);
+
+    for (const width of [320, 360, 390, 430]) {
+      await page.goto('/shop');
+      await page.setViewportSize({ width, height: 844 });
+      await page.getByRole('button', { name: 'Open menu' }).click();
+      const drawer = page.locator('.mmenu.open');
+      await expect(drawer).toBeVisible();
+      const links = drawer.locator('a.mmenu-link');
+      await expect(drawer.locator('a[href="/#campaign"]')).toHaveCount(0);
+      await expect(links.first()).toContainText('All Products');
+      await expect(drawer.locator('a.mmenu-category').first()).toBeVisible();
+
+      const geometry = await links.evaluateAll(elements => elements.map(element => {
+        const rect = element.getBoundingClientRect();
+        return {
+          left: Math.round(rect.left),
+          right: Math.round(rect.right),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+          pointerEvents: getComputedStyle(element).pointerEvents,
+        };
+      }));
+      expect(geometry.length).toBeGreaterThan(1);
+      expect(geometry.every(link => link.left === geometry[0].left
+        && link.width === geometry[0].width
+        && link.height >= 48
+        && link.right <= width
+        && link.pointerEvents !== 'none'), `Drawer link geometry at ${width}px: ${JSON.stringify(geometry)}`).toBe(true);
+      await expectNoHorizontalOverflow(page);
+
+      await drawer.locator('a[href="/shop"]').click();
+      await expect(page.locator('.mmenu.open')).toHaveCount(0);
+    }
+  });
+
+  test('shop, category, search, and homepage product cards stay two-column on mobile', async ({ page }) => {
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const route of ['/shop', '/shop?category=baby-clothing', '/shop?q=cotton']) {
+        await page.goto(route);
+        const grid = page.locator('.product-grid').first();
+        await expect(grid.locator('.pcard').first()).toBeVisible();
+        const columns = await grid.evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
+        expect(columns, `${route} should have two columns at ${width}px`).toBe(2);
+        await expectNoHorizontalOverflow(page);
+      }
+
+      await page.goto('/');
+      const homeGrid = page.locator('.home-product-grid');
+      await expect(homeGrid.locator('.pcard').first()).toBeVisible();
+      const homeColumns = await homeGrid.evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
+      expect(homeColumns, `homepage should have two columns at ${width}px`).toBe(2);
+      await expectNoHorizontalOverflow(page);
+    }
   });
 
   test('login password visibility can be toggled', async ({ page }) => {
@@ -573,6 +681,14 @@ test.describe('authentication routing', () => {
       await page.getByRole('button', { name: 'Add attribute' }).nth(1).click();
       await page.getByLabel('Attribute 1 name').nth(1).fill('Size');
       await page.getByLabel('Attribute 1 value').nth(1).fill('3Y');
+      const ageLabel = page.getByLabel('Custom age group label');
+      await ageLabel.fill('Preemie');
+      await page.getByRole('button', { name: 'Add age group' }).click();
+      await ageLabel.fill('preemie');
+      await page.getByRole('button', { name: 'Add age group' }).click();
+      await expect(page.locator('.age-error')).toContainText('already selected');
+      await ageLabel.fill('Toddler 2+');
+      await page.getByRole('button', { name: 'Add age group' }).click();
       const createResponsePromise = page.waitForResponse(response => (
         response.request().method() === 'POST' &&
         new URL(response.url()).pathname === '/api/admin/products'
@@ -583,6 +699,7 @@ test.describe('authentication routing', () => {
       expect(createResponse.status(), JSON.stringify(createPayload)).toBe(201);
       createdProductId = createPayload.product._id;
       expect(createPayload.product.images).toHaveLength(2);
+      expect(createPayload.product.ageGroups).toEqual(['Preemie', 'Toddler 2+']);
       expect(createPayload.product.images[0].url).toBe(uploadPayload.files[1].url);
       expect(createPayload.product.images[0].isPrimary).toBe(true);
       expect(createPayload.variants).toHaveLength(2);
@@ -590,8 +707,37 @@ test.describe('authentication routing', () => {
       expect(createPayload.variants[1].attributes[0]).toMatchObject({ key: 'Size', value: '3Y' });
       await expect(page.getByText('Product and variants created.')).toBeVisible();
 
+      await page.goto('/admin/products');
+      const quickUploadResponsePromise = page.waitForResponse(response => (
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/admin/uploads/images'
+      ));
+      const quickUpdatePromise = page.waitForResponse(response => (
+        response.request().method() === 'PUT' &&
+        new URL(response.url()).pathname === `/api/admin/products/${createdProductId}`
+      ));
+      await page.getByLabel('Quick upload images for E2E Product With Uploaded Image').setInputFiles({
+        name: 'quick-upload-local.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64'),
+      });
+      const quickUploadResponse = await quickUploadResponsePromise;
+      expect(quickUploadResponse.status()).toBe(201);
+      const quickUploadPayload = await quickUploadResponse.json();
+      uploadedFilenames.push(...quickUploadPayload.files.map((file: any) => file.filename));
+      expect(quickUploadPayload.files[0].url).toMatch(/^\/uploads\/[^/]+$/);
+      const quickUpdate = await quickUpdatePromise;
+      const quickUpdatePayload = await quickUpdate.json();
+      expect(quickUpdate.status(), JSON.stringify(quickUpdatePayload)).toBe(200);
+      expect(quickUpdatePayload.product.images).toHaveLength(3);
+      expect(quickUpdatePayload.product.images[0].url).toBe(uploadPayload.files[1].url);
+      expect(quickUpdatePayload.product.images[2].url).toBe(quickUploadPayload.files[0].url);
+      await expect(page.locator('.admin-table tr').filter({ hasText: 'E2E Product With Uploaded Image' }).locator('img'))
+        .toHaveAttribute('src', uploadPayload.files[1].url);
+
       await page.goto(`/admin/products/${createPayload.product._id}`);
-      await expect(page.locator('.product-image-grid img')).toHaveCount(2);
+      await expect(page.locator('.product-image-grid img')).toHaveCount(3);
+      await expect(page.getByRole('button', { name: 'Remove age group Preemie' })).toBeVisible();
       await expect(page.getByText('2 variants')).toBeVisible();
       await page.getByLabel('Attribute 1 value').nth(0).fill('Mauve');
       const variantUpdatePromise = page.waitForResponse(response => (
@@ -602,6 +748,9 @@ test.describe('authentication routing', () => {
       const variantUpdate = await variantUpdatePromise;
       expect(variantUpdate.status()).toBe(200);
       await expect(page.getByLabel('Attribute 1 value').nth(0)).toHaveValue('Mauve');
+      await page.getByRole('button', { name: 'Remove age group Preemie' }).click();
+      await page.getByLabel('Custom age group label').fill('Special care');
+      await page.getByRole('button', { name: 'Add age group' }).click();
       await page.getByRole('button', { name: 'Move image 2 up' }).click();
       const updateResponsePromise = page.waitForResponse(response => (
         response.request().method() === 'PUT' &&
@@ -613,6 +762,7 @@ test.describe('authentication routing', () => {
       expect(updateResponse.status(), JSON.stringify(updatePayload)).toBe(200);
       expect(updatePayload.product.images[0].url).toBe(uploadPayload.files[0].url);
       expect(updatePayload.product.images[0].isPrimary).toBe(true);
+      expect(updatePayload.product.ageGroups).toEqual(['Toddler 2+', 'Special care']);
     } finally {
       if (createdProductId) {
         await page.evaluate(async productId => {

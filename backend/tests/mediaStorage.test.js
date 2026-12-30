@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -72,8 +73,8 @@ test('production requires and defaults to Cloudflare R2 media storage', async ()
     NODE_ENV: 'production',
     MONGODB_URI: 'mongodb://db.example.test/shishuvan',
     CLIENT_URL: 'https://shop.example.test',
-    JWT_ACCESS_SECRET: 'prod_access_secret_0123456789abcdefgh',
-    JWT_REFRESH_SECRET: 'prod_refresh_secret_0123456789abcdefgh',
+    JWT_ACCESS_SECRET: randomBytes(32).toString('hex'),
+    JWT_REFRESH_SECRET: randomBytes(32).toString('hex'),
     // Explicitly blank so dotenv.config() cannot load real local .env credentials.
     R2_ACCOUNT_ID: '',
     R2_ACCESS_KEY_ID: '',

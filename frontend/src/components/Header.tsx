@@ -256,9 +256,6 @@ export function Header() {
         <div className={`mmenu ${menuOpen ? 'open' : ''}`} id="mmenu">
           <div className="wrap" style={{ paddingTop: 8, paddingBottom: 22 }}>
             <p className="eyebrow" style={{ marginBottom: 12 }}>Explore</p>
-            <Link className="mmenu-link" href="/#campaign" aria-current={pathname === '/' ? 'page' : undefined} onClick={() => setMenuOpen(false)}>
-              <Icon name="sparkle" size={17} /> Our Story
-            </Link>
             <a className="mmenu-link" href="/shop" aria-current={pathname.startsWith('/shop') ? 'page' : undefined} onClick={gateClick('/shop')}><Icon name="grid" size={17} /> All Products</a>
             {navError && <p className="mega-error">Categories couldn’t load. <button type="button" onClick={loadNavMeta}>Retry</button></p>}
             {categories.map((c: any) => (
@@ -410,10 +407,10 @@ export function Header() {
         /* Mobile drawer: identical height, padding, type and states for every link. */
         .burger { display: none; }
         .mmenu { display: none; border-top: 1px solid var(--line); background: #fff; max-height: calc(100dvh - var(--header-h) - 68px); overflow-y: auto; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
-        .mmenu .mmenu-link, .mmenu .eyebrow {
+        .mmenu :global(.mmenu-link), .mmenu .eyebrow {
           box-sizing: border-box; width: 100%; max-width: 100%;
         }
-        .mmenu .mmenu-link {
+        .mmenu :global(.mmenu-link) {
           display: flex; align-items: center; gap: 11px;
           padding: 11px 14px; min-height: 48px; margin-bottom: 4px;
           border-radius: var(--nav-menu-radius);
@@ -424,12 +421,12 @@ export function Header() {
           color: var(--ink); text-decoration: none; cursor: pointer;
           transition: var(--nav-t);
         }
-        .mmenu .mmenu-link > svg { color: rgb(var(--brand-700)); flex: none; }
-        .mmenu .mmenu-link > span:not(.mega-link-icon) { overflow: hidden; text-overflow: ellipsis; }
-        .mmenu .mmenu-link:hover,
-        .mmenu .mmenu-link:active,
-        .mmenu .mmenu-link:focus-visible { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); border-color: rgb(var(--brand-200)); }
-        .mmenu .mmenu-link[aria-current="page"] { color: var(--nav-hover-fg); background: var(--nav-active-bg); border-color: rgb(var(--brand-200)); }
+        .mmenu :global(.mmenu-link) > svg { color: rgb(var(--brand-700)); flex: none; }
+        .mmenu :global(.mmenu-link) > span:not(.mega-link-icon) { overflow: hidden; text-overflow: ellipsis; }
+        .mmenu :global(.mmenu-link):hover,
+        .mmenu :global(.mmenu-link):active,
+        .mmenu :global(.mmenu-link):focus-visible { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); border-color: rgb(var(--brand-200)); }
+        .mmenu :global(.mmenu-link)[aria-current="page"] { color: var(--nav-hover-fg); background: var(--nav-active-bg); border-color: rgb(var(--brand-200)); }
         .mmenu-category img { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; flex: none; }
         .mmenu-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
         .mmenu-actions .btn { width: 100%; min-height: 46px; padding: 11px 12px; font-size: .88rem; text-align: center; white-space: nowrap; }

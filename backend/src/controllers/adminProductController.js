@@ -11,7 +11,17 @@ import { InventoryMovement } from '../models/InventoryMovement.js';
 import { ActivityLog } from '../models/ActivityLog.js';
 import { Notification } from '../models/Notification.js';
 import { Review } from '../models/Review.js';
-import { AGE_GROUP_LABELS, ALL_AGES_LABEL, deriveAgeGroupsFromVariants, normalizeAgeGroupSelection } from '../lib/ageGroups.js';
+import {
+  AGE_GROUPS,
+  AGE_GROUP_LABEL_MAX_LENGTH,
+  AGE_GROUP_LABELS,
+  ALL_AGES_LABEL,
+  MAX_AGE_GROUPS_PER_PRODUCT,
+  deriveAgeGroupsFromVariants,
+  getAdditionalAgeGroupLabels,
+  normalizeAgeGroupLabel,
+  normalizeAgeGroupSelection,
+} from '../lib/ageGroups.js';
 import { recomputeProductRating } from '../services/reviewService.js';
 import { HttpError } from '../utils/httpError.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
@@ -71,6 +81,35 @@ function normalizeSpecifications(specs = []) {
     .slice(0, 50);
 }
 
+const ageGroupsSchema = z.array(
+  z.string().trim().min(1).max(AGE_GROUP_LABEL_MAX_LENGTH)
+    .refine((label) => !/[,|;]/.test(label), 'Age group labels cannot contain , | or ;')
+).max(MAX_AGE_GROUPS_PER_PRODUCT).superRefine((labels, ctx) => {
+  const seen = new Set();
+  labels.forEach((value, index) => {
+    const label = normalizeAgeGroupLabel(value);
+    const key = label?.toLowerCase();
+    if (key && seen.has(key)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [index],
+        message: 'Age group labels must be unique, ignoring case',
+      });
+    }
+    if (key) seen.add(key);
+  });
+}).transform(normalizeAgeGroupSelection);
+
+export async function listAgeGroups(_req, res) {
+  const storedLabels = await Product.distinct('ageGroups');
+  res.json({
+    success: true,
+    ageGroups: AGE_GROUPS,
+    allAgesLabel: ALL_AGES_LABEL,
+    selectableAgeGroups: [...AGE_GROUP_LABELS, ...getAdditionalAgeGroupLabels(storedLabels)],
+  });
+}
+
 export async function createCategory(req, res) {
   const schema = z.object({ name: z.string().trim().min(2), description: z.string().optional(), image: categoryImageSchema.optional().default(''), isActive: z.boolean().optional(), sortOrder: z.number().optional() });
   const data = schema.parse(req.body);
@@ -124,7 +163,7 @@ export async function listProducts(req, res) {
   if (ageGroup === '__untagged__') filter.ageGroups = { $size: 0 };
   else if (ageGroup) {
     const requested = normalizeAgeGroupSelection(
-      String(ageGroup).split(',').map(s => s.trim()).filter(s => AGE_GROUP_LABELS.includes(s))
+      String(ageGroup).split(',').map(s => s.trim()).filter(Boolean)
     );
     // Universal "All Ages" products appear under every age filter.
     filter.ageGroups = requested.length === 1 && requested[0] === ALL_AGES_LABEL
@@ -228,7 +267,7 @@ export async function createProduct(req, res) {
     gender: z.enum(['boys','girls','unisex']).default('unisex'),
     images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default(''), isPrimary: z.boolean().optional().default(false), sortOrder: z.number().optional().default(0) })).optional().default([]),
     specifications: z.array(z.object({ key: z.string(), value: z.string() })).optional().default([]),
-    ageGroups: z.array(z.enum(AGE_GROUP_LABELS)).optional().default([]),
+    ageGroups: ageGroupsSchema.optional().default([]),
     tags: z.array(z.string()).optional().default([]),
     isActive: z.boolean().optional().default(true),
     isArchived: z.boolean().optional().default(false),
@@ -283,7 +322,7 @@ export async function updateProduct(req, res) {
     gender: z.enum(['boys','girls','unisex']).optional(),
     images: z.array(z.object({ url: imageUrlSchema, alt: z.string().optional().default(''), isPrimary: z.boolean().optional().default(false), sortOrder: z.number().optional().default(0) })).optional(),
     specifications: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
-    ageGroups: z.array(z.enum(AGE_GROUP_LABELS)).optional(),
+    ageGroups: ageGroupsSchema.optional(),
     tags: z.array(z.string()).optional(),
     isActive: z.boolean().optional(),
     isArchived: z.boolean().optional(),
@@ -363,7 +402,7 @@ export async function bulkUpdateProducts(req, res) {
   const schema = z.object({
     ids: z.array(z.string().refine(mongoose.isValidObjectId, 'Invalid product ID')).min(1).max(200),
     action: z.enum(['set_age_groups', 'activate', 'deactivate', 'archive', 'restore']),
-    ageGroups: z.array(z.enum(AGE_GROUP_LABELS)).optional(),
+    ageGroups: ageGroupsSchema.optional(),
   }).superRefine((data, ctx) => {
     if (data.action === 'set_age_groups' && !data.ageGroups) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ageGroups'], message: 'ageGroups is required for set_age_groups' });

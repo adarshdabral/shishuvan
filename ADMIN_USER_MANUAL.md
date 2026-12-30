@@ -64,9 +64,10 @@ Open **Products** to search and manage the catalogue. You can search by text and
 2. Set **Gender** if needed: **Boys**, **Girls**, or **Unisex** (the default).
 3. Add optional short and full descriptions.
 4. Add images by selecting multiple files at once or by adding image URLs. Review the previews, choose the primary image, and reorder or remove images as needed.
-5. Choose whether the product is **Active** and/or **Featured**.
-6. Select **Create product**. A success message appears, and the product can then be opened from the catalogue.
-7. Open the product's **Manage** page to add its age-specific variants. A product needs an active variant to be purchasable.
+5. In **Product age groups**, select any existing labels or type a custom label and choose **Add age group**. You can assign multiple labels; duplicates are prevented ignoring case. Labels must be 1–40 characters, and a product can have up to 20. **All Ages** replaces other selections.
+6. Choose whether the product is **Active** and/or **Featured**.
+7. Select **Create product**. A success message appears, and the product can then be opened from the catalogue.
+8. Open the product's **Manage** page to add its age-specific variants. A product needs an active variant to be purchasable.
 
 To edit an existing product, select **Manage** beside it, make changes, and use **Save product**.
 
@@ -74,7 +75,7 @@ To edit an existing product, select **Manage** beside it, make changes, and use 
 
 Product images can be entered as URLs or uploaded from your device. Select multiple files in one upload; up to 10 images are supported per product. The upload control accepts JPEG, PNG, WebP, GIF, and AVIF images up to 8 MB each. Use **Make primary** to move an image to the front, **Move up/Move down** to reorder, and **Remove** to delete it from the product. The same controls are available when editing a product. Do not set a multipart Content-Type manually; the browser handles the upload format.
 
-Uploaded images use a site-relative path such as `/uploads/...`. Keep that path intact when editing the product. If an upload succeeds but saving the product fails, check the displayed validation message and confirm that the backend has been redeployed with support for uploaded image paths.
+Development/test local storage can return a site-relative path such as `/uploads/...`; production Cloudflare R2 returns the configured absolute public URL. Keep the returned URL intact when editing the product. If an upload succeeds but saving the product fails, check the displayed validation message and confirm that the backend is configured for its selected storage mode.
 
 ### Product Variants
 
@@ -257,4 +258,4 @@ Uploaded images are validated (JPEG/PNG/WebP/GIF/AVIF up to 8 MB). In production
 
 **Content (CMS) → Asset health** reports referenced uploads that are missing from the active storage backend; storefront images use a safe fallback until repaired.
 
-**Payments & notifications deferred:** if Razorpay credentials are not configured, checkout displays "Payments temporarily unavailable" and returns HTTP 503 before reserving stock. If an external notification webhook is not configured, customer updates stay in the in-app Notifications inbox, and staff can issue a secure password reset (revoking all active sessions) from **Users & Access → Reset password**.
+**Payments:** new orders use Cashfree Hosted Web Checkout. If Cashfree credentials are not configured, checkout displays "Payments temporarily unavailable" and returns HTTP 503 before reserving stock. Payment confirmation is verified server-side and through the signed Cashfree webhook. Historical Razorpay orders remain available; their refunds use the legacy Razorpay path. If an external notification webhook is not configured, customer updates stay in the in-app Notifications inbox, and staff can issue a secure password reset (revoking all active sessions) from **Users & Access → Reset password**.

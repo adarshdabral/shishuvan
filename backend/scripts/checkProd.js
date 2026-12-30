@@ -56,14 +56,17 @@ fail((process.env.R2_PUBLIC_BASE_URL || '').startsWith('https://'), 'R2_PUBLIC_B
 
 // Cashfree Hosted Web Checkout requires app credentials and a webhook secret.
 // Without them checkout fails cleanly with 503.
-const paymentKeys = ['CASHFREE_CLIENT_ID', 'CASHFREE_CLIENT_SECRET', 'CASHFREE_WEBHOOK_SECRET'];
-if (paymentKeys.every(k => Boolean(process.env[k]) && !isPlaceholder(process.env[k]))) {
+const cashfreeAppId = process.env.CASHFREE_APP_ID || process.env.CASHFREE_CLIENT_ID || '';
+const cashfreeSecret = process.env.CASHFREE_SECRET_KEY || process.env.CASHFREE_CLIENT_SECRET || '';
+const cashfreeWebhookSecret = process.env.CASHFREE_WEBHOOK_SECRET || '';
+const paymentKeys = [cashfreeAppId, cashfreeSecret, cashfreeWebhookSecret];
+if (paymentKeys.every(value => Boolean(value) && !isPlaceholder(value))) {
   fail(
-    process.env.CASHFREE_CLIENT_ID !== process.env.CASHFREE_CLIENT_SECRET
-    && process.env.CASHFREE_CLIENT_SECRET !== process.env.CASHFREE_WEBHOOK_SECRET,
+    cashfreeAppId !== cashfreeSecret
+    && cashfreeSecret !== cashfreeWebhookSecret,
     'Cashfree credentials and webhook secret must be distinct',
   );
-  fail((process.env.CASHFREE_CLIENT_SECRET || '').length >= 20, 'CASHFREE_CLIENT_SECRET is too short');
+  fail(cashfreeSecret.length >= 20, 'Cashfree secret is too short');
   fail(['sandbox', 'production'].includes(process.env.CASHFREE_ENV || (process.env.NODE_ENV === 'production' ? 'production' : 'sandbox')),
     'CASHFREE_ENV must be "sandbox" or "production"');
 } else {
