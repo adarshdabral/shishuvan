@@ -36,6 +36,8 @@ export default function AdminProductsPage() {
   const [limit, setLimit] = useState(20);
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
+  const [shopTotal, setShopTotal] = useState<number | null>(null);
+  const [shopCountError, setShopCountError] = useState('');
   const [loading, setLoading] = useState(false);
   const [quickUploadId, setQuickUploadId] = useState('');
   const [quickUploadProgress, setQuickUploadProgress] = useState(0);
@@ -58,10 +60,27 @@ export default function AdminProductsPage() {
     try {
       const params = new URLSearchParams({ q, status, page: String(page), limit: String(limit) });
       if (ageFilter) params.set('ageGroup', ageFilter);
-      const [p, c] = await Promise.all([api(`/admin/products?${params}`), api('/admin/categories')]);
+      const [productsResult, categoriesResult, shopResult] = await Promise.allSettled([
+        api(`/admin/products?${params}`),
+        api('/admin/categories'),
+        api('/catalog/products?limit=1'),
+      ]);
+      if (productsResult.status === 'rejected') throw productsResult.reason;
+      if (categoriesResult.status === 'rejected') throw categoriesResult.reason;
+      const p = productsResult.value;
+      const c = categoriesResult.value;
       setProducts(p.products || []); setCategories(c.categories || []);
       setPages(p.pages || 1); setTotal(p.total || 0);
       setSelectedIds([]);
+      if (shopResult.status === 'fulfilled' && Number.isInteger(shopResult.value.total) && shopResult.value.total >= 0) {
+        setShopTotal(shopResult.value.total);
+        setShopCountError('');
+      } else {
+        setShopTotal(null);
+        setShopCountError(shopResult.status === 'rejected'
+          ? `Could not sync the storefront count: ${shopResult.reason instanceof Error ? shopResult.reason.message : String(shopResult.reason)}`
+          : 'The storefront returned an invalid product count.');
+      }
     } finally {
       setLoading(false);
     }
@@ -298,7 +317,11 @@ export default function AdminProductsPage() {
       </section>
 
       <section className="panel">
-        <div className="panel-head"><div><p className="eyebrow">All products</p><h2 style={{ marginTop: 6 }}>{total} {total === 1 ? 'product' : 'products'}</h2></div>
+        <div className="panel-head"><div><p className="eyebrow">All products</p><h2 style={{ marginTop: 6 }}>{total} {total === 1 ? 'product' : 'products'}</h2>
+          <p className="muted" role="status" style={{ margin: '5px 0 0', fontSize: '.82rem' }}>
+            {shopTotal === null ? shopCountError || 'Loading storefront count…' : `${shopTotal} currently visible on /shop`}
+          </p>
+        </div>
           <label className="muted" style={{ fontSize: '.82rem', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             Rows per page
             <select className="select" aria-label="Rows per page" value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1); }} style={{ width: 'auto', minHeight: 40 }}>

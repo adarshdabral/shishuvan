@@ -165,7 +165,7 @@ export default function HomePage() {
       </div>
 
       {/* CATEGORIES — bento */}
-      <section className="section-block">
+      {/* <section className="section-block">
         <div className="wrap">
           <div className="section-head reveal">
             <div><Heading group={home.categories} /></div>
@@ -193,7 +193,9 @@ export default function HomePage() {
             })}
           </div>
         </div>
-      </section>
+      </section> */}
+      {/* PRODUCT SHOWCASE — scroll-driven editorial composition */}
+      <ProductShowcase gate={gate} />
 
       {/* SEASONAL HIGHLIGHTS — from CMS carousel */}
       {carousel.length > 0 && (
@@ -217,7 +219,7 @@ export default function HomePage() {
                       {c.subtitle && <p className="muted">{c.subtitle}</p>}
                       {c.ctaText && (
                         <a href={dest} onClick={gateLink(dest)} className="textlink">
-                          {c.ctaText} <Icon name="arrow" size={15} />
+                          {/* {c.ctaText} <Icon name="arrow" size={15} /> */}
                         </a>
                       )}
                     </div>
@@ -229,8 +231,7 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* PRODUCT SHOWCASE — scroll-driven editorial composition */}
-      <ProductShowcase gate={gate} />
+      
 
       {/* FEATURED PRODUCTS — CMS featuredProducts with catalog fallback */}
       <section className="section-block" style={{ background: '#fff' }}>

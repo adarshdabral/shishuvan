@@ -146,6 +146,22 @@ test.describe('storefront routes and quality', () => {
     }
   });
 
+  test('admin product list shows its total alongside the synchronized shop total', async ({ page }) => {
+    await page.route(/\/api\/admin\/products\?/, route => route.fulfill({
+      json: { success: true, products: [], total: 93, page: 1, pages: 5 },
+    }));
+    await page.route('**/api/admin/categories', route => route.fulfill({
+      json: { success: true, categories: [] },
+    }));
+    await page.route('**/api/catalog/products?limit=1', route => route.fulfill({
+      json: { success: true, products: [], total: 73, page: 1, pages: 73 },
+    }));
+
+    await login(page, ADMIN, '/admin/products');
+    await expect(page.getByRole('heading', { name: '93 products' })).toBeVisible();
+    await expect(page.getByText('73 currently visible on /shop')).toBeVisible();
+  });
+
   test('product gallery thumbnails, controls, keyboard and mobile swipe stay synchronized', async ({ page }) => {
     let galleryUrls: string[] = [];
     await page.route('**/api/catalog/products/abc-babycare-product', async route => {
