@@ -186,6 +186,7 @@ Admin upload endpoints accept one image or a batch of up to 10. The API limits i
 - Local mode writes under `MEDIA_UPLOADS_DIR` (or `UPLOADS_DIR`, default `backend/uploads`) and serves `/uploads/*`.
 - R2 mode stages in the OS temp directory, uploads to `uploads/<generated-name>` with immutable cache headers, removes the staged file, and returns an absolute public-base URL. Production requires HTTPS `R2_PUBLIC_BASE_URL` and all five `R2_*` configuration values.
 - Legacy relative `/uploads/<filename>` paths in R2 mode are served from local disk if present, otherwise redirected to the matching R2 object.
+- Admin image replacement/removal checks references across products, variants, categories, CMS/home content, carts, and order snapshots before deleting an owned upload. R2 deletion is server-side and idempotent; storage failures return an error before the associated database update is saved. External URLs are never treated as owned uploads.
 - `backend/scripts/syncUploadsToR2.js` supports dry-run and sync of a local uploads directory; `migrateUploadsToR2.js` is the older migration path and uses the active backend `MEDIA_STORAGE` configuration. Preserve existing files until migration has been confirmed.
 
 ### Payments and refunds

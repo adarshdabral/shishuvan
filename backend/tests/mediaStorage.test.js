@@ -147,3 +147,59 @@ test('legacy upload migration copies files to R2 without removing the originals'
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('R2 deletion targets only owned upload URLs and treats missing objects as idempotent', async () => {
+  const commands = [];
+  const storage = {
+    mode: 'r2',
+    bucket: 'store-media',
+    publicBaseUrl: 'https://media.example.test',
+    client: { send: async command => { commands.push(command.input); return {}; } },
+  };
+  assert.equal(await mediaStorage.deleteMediaFile('https://media.example.test/uploads/photo.png', storage), true);
+  assert.equal(commands[0].Bucket, 'store-media');
+  assert.equal(commands[0].Key, 'uploads/photo.png');
+
+  assert.equal(await mediaStorage.deleteMediaFile('/uploads/photo.png', storage), true);
+  assert.equal(commands[1].Key, 'uploads/photo.png');
+  assert.equal(await mediaStorage.deleteMediaFile('https://other.example.test/uploads/photo.png', storage), false);
+  assert.equal(await mediaStorage.deleteMediaFile('/uploads/%2e%2e/secret.png', storage), false);
+  assert.equal(commands.length, 2);
+});
+
+test('legacy relative R2 references also remove local copies after remote deletion', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shishuvan-r2-legacy-delete-'));
+  const filename = 'legacy-image.png';
+  const localFile = path.join(dir, filename);
+  await fs.writeFile(localFile, Buffer.from('legacy'));
+  const commands = [];
+  try {
+    const storage = {
+      mode: 'r2',
+      bucket: 'store-media',
+      publicBaseUrl: 'https://media.example.test',
+      dir,
+      client: { send: async command => { commands.push(command.input); return {}; } },
+    };
+    assert.equal(await mediaStorage.deleteMediaFile(`/uploads/${filename}`, storage), true);
+    await assert.rejects(fs.access(localFile), { code: 'ENOENT' });
+    assert.equal(commands[0].Key, `uploads/${filename}`);
+    await mediaStorage.deleteMediaFile(`/uploads/${filename}`, storage);
+    assert.equal(commands.length, 2);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R2 deletion failures are not swallowed', async () => {
+  const storage = {
+    mode: 'r2',
+    bucket: 'store-media',
+    publicBaseUrl: 'https://media.example.test',
+    client: { send: async () => { throw new Error('simulated R2 denial'); } },
+  };
+  await assert.rejects(
+    mediaStorage.deleteMediaFile('https://media.example.test/uploads/photo.png', storage),
+    /simulated R2 denial/
+  );
+});

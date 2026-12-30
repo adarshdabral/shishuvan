@@ -17,6 +17,7 @@ import { roundMoney } from '../utils/pricing.js';
 import { invalidateDiscountCache } from '../services/discountService.js';
 import { getStoreSettings, updateStoreSettings } from '../services/settingsService.js';
 import { getHomeContentRecord, saveHomeContent, resetHomeContent } from '../services/homeContentService.js';
+import { cleanupRemovedMedia } from '../services/mediaCleanupService.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 import { notifyCustomer, notifyAdmin } from '../services/notificationService.js';
 import { createProviderRefund as createCashfreeRefund } from '../services/cashfreeService.js';
@@ -480,15 +481,31 @@ export async function updateCms(req, res) {
   const { type, id } = req.params;
   const Model = cmsModel(type);
   if (!Model) throw new HttpError(400, 'Invalid CMS type');
-  const item = await Model.findByIdAndUpdate(id, cmsBodySchema.parse(req.body), { new: true, runValidators: true });
+  const data = cmsBodySchema.parse(req.body);
+  const item = await Model.findById(id);
   if (!item) throw new HttpError(404, 'Item not found');
+  const previous = item.toObject();
+  Object.assign(item, data);
+  await item.validate();
+  await cleanupRemovedMedia(previous, item.toObject(), {
+    ...(type === 'carousel' ? { carousels: [item._id] } : {}),
+    ...(type === 'testimonial' ? { testimonials: [item._id] } : {}),
+  });
+  await item.save();
   res.json({ success: true, item });
 }
 export async function deleteCms(req, res) {
   const { type, id } = req.params;
   const Model = cmsModel(type);
   if (!Model) throw new HttpError(400, 'Invalid CMS type');
-  await Model.findByIdAndDelete(id);
+  const item = await Model.findById(id);
+  if (item) {
+    await cleanupRemovedMedia(item.toObject(), [], {
+      ...(type === 'carousel' ? { carousels: [item._id] } : {}),
+      ...(type === 'testimonial' ? { testimonials: [item._id] } : {}),
+    });
+    await item.deleteOne();
+  }
   res.json({ success: true });
 }
 

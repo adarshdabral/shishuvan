@@ -152,6 +152,11 @@ test.describe('storefront routes and quality', () => {
     const thumbnails = page.locator('.gallery-thumbs .thumb');
     await expect(mainImage).toBeVisible();
     await expect(mainImage).toHaveCSS('object-fit', 'contain');
+    const desktopFrameRatio = await page.locator('.gallery-main').evaluate(element => {
+      const { width, height } = element.getBoundingClientRect();
+      return width / height;
+    });
+    expect(desktopFrameRatio).toBeCloseTo(1, 2);
     await expect(thumbnails).toHaveCount(2);
     const secondImageUrl = await thumbnails.nth(1).locator('img').getAttribute('src');
     expect(secondImageUrl).toBeTruthy();
@@ -169,6 +174,11 @@ test.describe('storefront routes and quality', () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     const gallery = page.locator('.gallery-main');
+    const mobileFrameRatio = await gallery.evaluate(element => {
+      const { width, height } = element.getBoundingClientRect();
+      return width / height;
+    });
+    expect(mobileFrameRatio).toBeCloseTo(1, 2);
     await gallery.dispatchEvent('pointerdown', {
       pointerId: 1, pointerType: 'touch', clientX: 260, clientY: 120, buttons: 1,
     });

@@ -9,6 +9,8 @@ import mongoose from 'mongoose';
 
 // Configure isolated local MongoDB before importing app modules.
 const DB_PORT = 27099;
+const TEST_MEDIA_DIR = path.join(os.tmpdir(), `shishuvan-media-integration-${process.pid}`);
+const RUN_LIVE_R2_MEDIA_TEST = process.env.RUN_R2_MEDIA_INTEGRATION === '1';
 const TEST_DB_URI = process.env.TEST_MONGODB_URI;
 if (TEST_DB_URI && !['127.0.0.1', 'localhost'].includes(new URL(TEST_DB_URI).hostname)) {
   throw new Error('TEST_MONGODB_URI must point to a local, isolated test MongoDB service');
@@ -17,6 +19,8 @@ const DB_URI = TEST_DB_URI || `mongodb://127.0.0.1:${DB_PORT}/shishuvan_test`;
 const managesMongo = !TEST_DB_URI;
 process.env.NODE_ENV = 'test';
 process.env.MONGODB_URI = DB_URI;
+process.env.MEDIA_STORAGE = RUN_LIVE_R2_MEDIA_TEST ? 'r2' : 'local';
+process.env.MEDIA_UPLOADS_DIR = TEST_MEDIA_DIR;
 process.env.CLIENT_URL = 'http://localhost:3000';
 process.env.JWT_ACCESS_SECRET = randomBytes(32).toString('hex');
 process.env.JWT_REFRESH_SECRET = randomBytes(32).toString('hex');
@@ -186,6 +190,7 @@ after(async () => {
       } finally {
         for (const file of uploadedFiles) fs.rmSync(file, { force: true });
         if (dbpath) fs.rmSync(dbpath, { recursive: true, force: true });
+        fs.rmSync(TEST_MEDIA_DIR, { recursive: true, force: true });
       }
     }
   }
@@ -903,4 +908,250 @@ test('failed payment releases stock, retry re-reserves it, and webhook HMAC is e
   const webhookPayment = await models.Payment.findOne({ providerOrderId: retry.data.payment.orderId });
   assert.equal(webhookPayment.providerPaymentId, cfPaymentId);
   await models.ProductVariant.updateOne({ _id: variantId }, { $set: { stock: 10 } });
+});
+
+test('admin media removal deletes unshared uploads, preserves shared images, and retries missing or failed deletes', async () => {
+  const suffix = randomBytes(6).toString('hex');
+  const filenames = {
+    shared: `shared-${suffix}.png`,
+    failure: `failure-${suffix}.png`,
+    bulkOne: `bulk-one-${suffix}.png`,
+    bulkTwo: `bulk-two-${suffix}.png`,
+    replacement: `replacement-${suffix}.png`,
+    cmsReplacement: `cms-replacement-${suffix}.png`,
+    category: `category-${suffix}.png`,
+  };
+  const paths = Object.fromEntries(Object.entries(filenames).map(([key, filename]) => [key, path.join(TEST_MEDIA_DIR, filename)]));
+  const urls = Object.fromEntries(Object.entries(filenames).map(([key, filename]) => [key, `/uploads/${filename}`]));
+  const slug = `media-cleanup-${suffix}`;
+  let category, product, bulkProduct, variant, carousel;
+  fs.mkdirSync(TEST_MEDIA_DIR, { recursive: true });
+  try {
+    fs.writeFileSync(paths.shared, 'shared-media');
+    fs.mkdirSync(paths.failure);
+    fs.writeFileSync(paths.bulkOne, 'bulk-one');
+    fs.writeFileSync(paths.bulkTwo, 'bulk-two');
+    fs.writeFileSync(paths.replacement, 'product-replacement');
+    fs.writeFileSync(paths.cmsReplacement, 'cms-replacement');
+    fs.writeFileSync(paths.category, 'category-image');
+
+    category = await models.Category.create({ name: `Media ${suffix}`, slug, image: urls.category });
+    product = await models.Product.create({
+      name: `Media product ${suffix}`,
+      slug: `${slug}-product`,
+      category: category._id,
+      images: [{ url: urls.shared }, { url: '/uploads/missing-media-file.png' }],
+    });
+    variant = await models.ProductVariant.create({
+      product: product._id,
+      sku: `MEDIA-${suffix}`,
+      ageGroupLabel: '1-2 years',
+      minAgeMonths: 12,
+      maxAgeMonths: 24,
+      price: 100,
+      stock: 1,
+      images: [{ url: urls.shared }],
+    });
+    carousel = await models.CarouselItem.create({
+      title: 'Shared media test',
+      imageUrl: urls.shared,
+      isActive: true,
+    });
+
+    let home = await req('/api/admin/home-content', { cookie: adminCookie });
+    const sharedHomeContent = JSON.parse(JSON.stringify(home.data.content));
+    sharedHomeContent.hero.image = urls.shared;
+    let response = await req('/api/admin/home-content', {
+      method: 'PUT',
+      cookie: adminCookie,
+      json: { content: sharedHomeContent, revision: home.data.revision },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+
+    response = await req(`/api/admin/products/${product._id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      json: { images: [{ url: urls.replacement }, { url: '/uploads/missing-media-file.png' }] },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(fs.existsSync(paths.shared), true, 'the variant, CMS carousel, and homepage still reference the shared file');
+
+    response = await req(`/api/admin/variants/${variant._id}`, {
+      method: 'DELETE',
+      cookie: adminCookie,
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(fs.existsSync(paths.shared), true, 'the CMS carousel and homepage still reference the shared file');
+
+    response = await req(`/api/admin/cms/carousel/${carousel._id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      json: { imageUrl: urls.cmsReplacement },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(fs.existsSync(paths.shared), true, 'the homepage still references the replaced CMS image');
+
+    response = await req(`/api/admin/cms/carousel/${carousel._id}`, {
+      method: 'DELETE',
+      cookie: adminCookie,
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(fs.existsSync(paths.cmsReplacement), false, 'deleting a CMS record removes its now-unused image');
+    assert.equal(fs.existsSync(paths.shared), true, 'the homepage continues to reference the shared upload');
+
+    home = await req('/api/admin/home-content', { cookie: adminCookie });
+    const restoredHomeContent = JSON.parse(JSON.stringify(home.data.content));
+    restoredHomeContent.hero.image = DEFAULT_HOME_CONTENT.hero.image;
+    response = await req('/api/admin/home-content', {
+      method: 'PUT',
+      cookie: adminCookie,
+      json: { content: restoredHomeContent, revision: home.data.revision },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(fs.existsSync(paths.shared), false, 'removing the final homepage reference deletes the upload');
+
+    response = await req(`/api/admin/categories/${category._id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      json: { image: '' },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(fs.existsSync(paths.category), false, 'category image replacement deletes its unused upload');
+
+    response = await req(`/api/admin/products/${product._id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      json: { images: [{ url: urls.failure }] },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    response = await req(`/api/admin/products/${product._id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      json: { images: [] },
+    });
+    assert.equal(response.status, 502);
+    assert.match(response.data.message, /media storage/);
+    assert.deepEqual((await models.Product.findById(product._id)).images.map(image => image.url), [urls.failure]);
+
+    fs.rmSync(paths.failure, { recursive: true, force: true });
+    response = await req(`/api/admin/products/${product._id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      json: { images: [] },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal((await models.Product.findById(product._id)).images.length, 0);
+
+    response = await req(`/api/admin/products/${product._id}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      json: { images: [] },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data), 'repeated removal is idempotent');
+
+    bulkProduct = await models.Product.create({
+      name: `Bulk media product ${suffix}`,
+      slug: `${slug}-bulk`,
+      category: category._id,
+      images: [{ url: urls.bulkOne }, { url: urls.bulkTwo }],
+    });
+    response = await req(`/api/admin/products/${bulkProduct._id}`, {
+      method: 'DELETE',
+      cookie: adminCookie,
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal(fs.existsSync(paths.bulkOne), false);
+    assert.equal(fs.existsSync(paths.bulkTwo), false);
+  } finally {
+    if (adminCookie) await req('/api/admin/home-content/reset', { method: 'POST', cookie: adminCookie });
+    if (product) await models.Product.deleteOne({ _id: product._id });
+    if (bulkProduct) {
+      await models.Product.deleteOne({ _id: bulkProduct._id });
+      await models.ProductVariant.deleteMany({ product: bulkProduct._id });
+    }
+    if (product) await models.ProductVariant.deleteMany({ product: product._id });
+    if (carousel) await models.CarouselItem.deleteOne({ _id: carousel._id });
+    if (category) await models.Category.deleteOne({ _id: category._id });
+    for (const filePath of Object.values(paths)) fs.rmSync(filePath, { recursive: true, force: true });
+  }
+});
+
+test('live R2 admin image removal preserves shared objects and deletes the final reference', {
+  skip: !RUN_LIVE_R2_MEDIA_TEST,
+}, async () => {
+  const { DeleteObjectCommand, HeadObjectCommand } = await import('@aws-sdk/client-s3');
+  const { createR2StorageFromEnv, uploadMediaFile } = await import('../src/services/mediaStorage.js');
+  const { storage, missing } = createR2StorageFromEnv();
+  assert.deepEqual(missing, [], 'live R2 credentials and bucket configuration are required');
+
+  const suffix = randomBytes(12).toString('hex');
+  const filename = `admin-removal-check-${suffix}.png`;
+  const filePath = path.join(TEST_MEDIA_DIR, filename);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=', 'base64');
+  const slug = `live-r2-media-${suffix}`;
+  let url = '';
+  let firstProduct, secondProduct;
+  let deleted = false;
+  const login = await req('/api/auth/login', {
+    method: 'POST',
+    json: { identifier: 'admin@test.local', password: 'AdminPass123!' },
+  });
+  assert.equal(login.status, 200);
+  const liveAdminCookie = cookieHeader(login.setCookies);
+  fs.mkdirSync(TEST_MEDIA_DIR, { recursive: true });
+
+  const exists = async () => {
+    try {
+      await storage.client.send(new HeadObjectCommand({ Bucket: storage.bucket, Key: `uploads/${filename}` }));
+      return true;
+    } catch (error) {
+      if (error?.$metadata?.httpStatusCode === 404 || error?.name === 'NotFound' || error?.name === 'NoSuchKey') return false;
+      throw error;
+    }
+  };
+
+  try {
+    fs.writeFileSync(filePath, png);
+    url = await uploadMediaFile({ path: filePath, filename, mimetype: 'image/png', size: png.length }, storage);
+    assert.equal(await exists(), true, 'the temporary test object was uploaded to R2');
+
+    firstProduct = await models.Product.create({
+      name: `Live R2 image one ${suffix}`,
+      slug: `${slug}-one`,
+      category: categoryId,
+      images: [{ url }],
+    });
+    secondProduct = await models.Product.create({
+      name: `Live R2 image two ${suffix}`,
+      slug: `${slug}-two`,
+      category: categoryId,
+      images: [{ url }],
+    });
+
+    let response = await req(`/api/admin/products/${firstProduct._id}`, {
+      method: 'PUT',
+      cookie: liveAdminCookie,
+      json: { images: [] },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal((await models.Product.findById(firstProduct._id)).images.length, 0);
+    assert.equal(await exists(), true, 'the other product still references the shared R2 object');
+
+    response = await req(`/api/admin/products/${secondProduct._id}`, {
+      method: 'PUT',
+      cookie: liveAdminCookie,
+      json: { images: [] },
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    assert.equal((await models.Product.findById(secondProduct._id)).images.length, 0);
+    assert.equal(await exists(), false, 'the R2 object is absent after its last reference is removed');
+    deleted = true;
+  } finally {
+    if (firstProduct) await models.Product.deleteOne({ _id: firstProduct._id });
+    if (secondProduct) await models.Product.deleteOne({ _id: secondProduct._id });
+    if (url && !deleted) {
+      await storage.client.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: `uploads/${filename}` })).catch(() => {});
+    }
+    fs.rmSync(filePath, { force: true });
+  }
 });

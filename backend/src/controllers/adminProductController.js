@@ -23,6 +23,7 @@ import {
   normalizeAgeGroupSelection,
 } from '../lib/ageGroups.js';
 import { recomputeProductRating } from '../services/reviewService.js';
+import { cleanupRemovedMedia } from '../services/mediaCleanupService.js';
 import { HttpError } from '../utils/httpError.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 
@@ -143,15 +144,22 @@ export async function updateCategory(req, res) {
   if (!cat) throw new HttpError(404, 'Category not found');
   const schema = z.object({ name: z.string().trim().min(2).optional(), description: z.string().optional(), image: categoryImageSchema.optional(), isActive: z.boolean().optional(), sortOrder: z.number().optional() });
   const data = schema.parse(req.body);
+  const previousImage = cat.image;
   if (data.name) { cat.name = data.name; cat.slug = slugify(data.name); }
   Object.assign(cat, { ...data, name: cat.name, slug: cat.slug });
+  await cat.validate();
+  await cleanupRemovedMedia(previousImage, cat.image, { categories: [cat._id] });
   await cat.save();
   res.json({ success: true, category: cat });
 }
 export async function deleteCategory(req, res) {
   const count = await Product.countDocuments({ category: req.params.id });
   if (count > 0) throw new HttpError(400, 'Cannot delete a category that has products. Deactivate it instead.');
-  await Category.findByIdAndDelete(req.params.id);
+  const category = await Category.findById(req.params.id);
+  if (category) {
+    await cleanupRemovedMedia(category.image, '', { categories: [category._id] });
+    await category.deleteOne();
+  }
   res.json({ success: true });
 }
 
@@ -341,6 +349,7 @@ export async function updateProduct(req, res) {
     const cat = await Category.findById(data.category);
     if (!cat) throw new HttpError(400, 'Invalid category');
   }
+  const previousImages = product.images.map(image => ({ url: image.url }));
   if (data.name && data.name !== product.name) {
     const baseSlug = slugify(data.name);
     let slug = baseSlug; let n=1;
@@ -348,6 +357,10 @@ export async function updateProduct(req, res) {
     product.slug = slug;
   }
   Object.assign(product, data);
+  await product.validate();
+  if (data.images !== undefined) {
+    await cleanupRemovedMedia(previousImages, product.images, { products: [product._id] });
+  }
   await product.save();
   await ActivityLog.create({ actor: req.user._id, action: 'update', entityType: 'Product', entityId: product._id.toString(), summary: `Updated product ${product.name}` });
   res.json({ success: true, product });
@@ -367,6 +380,17 @@ export async function deleteProduct(req, res) {
   if (activeOrder) {
     throw new HttpError(400, 'Cannot delete this product while it is part of an active order. Archive it instead; settled historical orders remain preserved via their snapshots.');
   }
+  const variants = await ProductVariant.find({ product: product._id }).select('_id images').lean();
+  await cleanupRemovedMedia(
+    [product.images, variants.map(variant => variant.images || [])],
+    [],
+    {
+      products: [product._id],
+      variants: variants.map(variant => variant._id),
+      cartProducts: [product._id],
+      cartVariants: variants.map(variant => variant._id),
+    }
+  );
   await Promise.all([
     ProductVariant.deleteMany({ product: product._id }),
     Review.deleteMany({ product: product._id }),
@@ -478,6 +502,9 @@ export async function updateVariant(req, res) {
     if (!current) throw new HttpError(404, 'Variant not found');
     current.set(updates);
     await current.validate();
+    if (updates.images !== undefined) {
+      await cleanupRemovedMedia(current.images, updates.images, { variants: [current._id] });
+    }
     const filter = { _id: current._id };
     if (updates.stock !== undefined) filter.stock = current.stock;
 
@@ -505,6 +532,7 @@ export async function updateVariant(req, res) {
 export async function deleteVariant(req, res) {
   const variant = await ProductVariant.findById(req.params.variantId);
   if (!variant) throw new HttpError(404, 'Variant not found');
+  await cleanupRemovedMedia(variant.images, [], { variants: [variant._id] });
   await variant.deleteOne();
   res.json({ success: true });
 }

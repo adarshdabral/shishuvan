@@ -2,7 +2,7 @@ import { createReadStream } from 'fs';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
-import { PutObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, PutObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { env } from '../config/env.js';
 
 const r2Client = env.mediaStorage === 'r2'
@@ -29,6 +29,78 @@ const configuredStorage = env.mediaStorage === 'r2'
 function publicUrl(baseUrl, key) {
   const encodedKey = key.split('/').map(encodeURIComponent).join('/');
   return `${baseUrl.replace(/\/+$/, '')}/${encodedKey}`;
+}
+
+function safeUploadFilename(value) {
+  let filename;
+  try { filename = decodeURIComponent(value); } catch { return null; }
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(filename) ? filename : null;
+}
+
+export function getMediaObjectReference(value, storage = configuredStorage) {
+  const url = String(value || '').trim();
+  if (!url) return null;
+
+  let filename = null;
+  let legacyRelative = false;
+  const relative = /^\/uploads\/([^/]+)$/.exec(url);
+  if (relative) {
+    filename = safeUploadFilename(relative[1]);
+    legacyRelative = true;
+  } else if (storage.mode === 'r2' && storage.publicBaseUrl) {
+    try {
+      const candidate = new URL(url);
+      const base = new URL(storage.publicBaseUrl);
+      const basePath = base.pathname.replace(/\/+$/, '');
+      const prefix = `${basePath}/uploads/`;
+      if (candidate.origin === base.origin && !candidate.search && !candidate.hash &&
+        !candidate.username && !candidate.password && candidate.pathname.startsWith(prefix)) {
+        const segment = candidate.pathname.slice(prefix.length);
+        if (segment && !segment.includes('/')) filename = safeUploadFilename(segment);
+      }
+    } catch { return null; }
+  }
+  if (!filename) return null;
+
+  const key = `uploads/${filename}`;
+  const aliases = new Set([url, `/uploads/${encodeURIComponent(filename)}`]);
+  if (storage.mode === 'r2' && storage.publicBaseUrl) aliases.add(publicUrl(storage.publicBaseUrl, key));
+  return {
+    filename,
+    key,
+    identity: `${storage.mode}:${key}`,
+    mode: storage.mode,
+    legacyRelative,
+    aliases: [...aliases],
+  };
+}
+
+async function removeLocalUpload(filename, dir) {
+  try {
+    await fs.unlink(path.join(dir, filename));
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+}
+
+export async function deleteMediaFile(url, storage = configuredStorage) {
+  const reference = getMediaObjectReference(url, storage);
+  if (!reference) return false;
+
+  if (storage.mode === 'local') {
+    await removeLocalUpload(reference.filename, storage.dir || env.uploadsDir);
+    return true;
+  }
+
+  if (!storage.client || !storage.bucket) {
+    throw new Error('R2 media storage is not configured correctly');
+  }
+  await storage.client.send(new DeleteObjectCommand({
+    Bucket: storage.bucket,
+    Key: reference.key,
+  }));
+  if (reference.legacyRelative) await removeLocalUpload(reference.filename, storage.dir || env.uploadsDir);
+  return true;
 }
 
 export async function ensureMediaDir(dir = env.uploadsDir) {

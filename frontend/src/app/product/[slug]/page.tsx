@@ -388,8 +388,8 @@ function ProductInner() {
       <style jsx>{`
         .pdp { padding-bottom: 30px; }
         .pdp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 52px; align-items: start; }
-        .gallery-main { position: relative; aspect-ratio: 4 / 4.7; border-radius: 30px; overflow: hidden; background: rgb(var(--brand-50)); border: 1px solid var(--line); touch-action: pan-y; user-select: none; }
-        .gallery-main :global(.gallery-image) { width: 100%; height: 100%; object-fit: contain; }
+        .gallery-main { position: relative; display: grid; place-items: center; aspect-ratio: 1 / 1; border-radius: 30px; overflow: hidden; background: rgb(var(--brand-50)); border: 1px solid var(--line); touch-action: pan-y; user-select: none; }
+        .gallery-main :global(.gallery-image) { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center; }
         .gallery-main :global(.badge) { position: absolute; top: 18px; left: 18px; margin-right: 8px; }
         .gallery-thumbs { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
         .thumb { width: 76px; height: 76px; min-height: 76px; padding: 0; border-radius: 14px; overflow: hidden; border: 2px solid transparent; background: rgb(var(--brand-50)); }

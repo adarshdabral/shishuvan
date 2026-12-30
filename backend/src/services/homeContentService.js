@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { HomeContent } from '../models/Content.js';
 import { BUSINESS_EMAIL, DEFAULT_HOME_CONTENT, WHATSAPP_NUMBER, WHATSAPP_URL } from '../config/defaultHomeContent.js';
 import { HttpError } from '../utils/httpError.js';
+import { cleanupRemovedMedia } from './mediaCleanupService.js';
 
 const CACHE_TTL_MS = 30_000;
 let cache = null;
@@ -185,6 +186,10 @@ export async function saveHomeContent(payload, expectedRevision) {
   if (expectedRevision !== undefined && Number(expectedRevision) !== currentRevision) {
     throw new HttpError(409, 'Homepage content was updated elsewhere. Reload and try again.');
   }
+  const currentContent = normalizeContactLinks(mergeDefaults(doc?.content, DEFAULT_HOME_CONTENT));
+  await cleanupRemovedMedia(currentContent, cleanPayload, {
+    homeContents: doc ? [doc._id] : [],
+  });
   const nextRevision = currentRevision + 1;
   const saved = doc
     ? await HomeContent.findByIdAndUpdate(doc._id, { $set: { content: cleanPayload, revision: nextRevision } }, { new: true }).lean()
