@@ -146,6 +146,69 @@ test.describe('storefront routes and quality', () => {
     }
   });
 
+  test('product gallery thumbnails, controls, keyboard and mobile swipe stay synchronized', async ({ page }) => {
+    await page.goto('/product/abc-babycare-product');
+    const mainImage = page.locator('.gallery-main > img');
+    const thumbnails = page.locator('.gallery-thumbs .thumb');
+    await expect(mainImage).toBeVisible();
+    await expect(mainImage).toHaveCSS('object-fit', 'contain');
+    await expect(thumbnails).toHaveCount(2);
+    const secondImageUrl = await thumbnails.nth(1).locator('img').getAttribute('src');
+    expect(secondImageUrl).toBeTruthy();
+
+    await thumbnails.nth(1).click();
+    await expect(mainImage).toHaveAttribute('src', secondImageUrl!);
+    await expect(thumbnails.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Previous product image' }).click();
+    await expect(thumbnails.nth(0)).toHaveAttribute('aria-pressed', 'true');
+
+    await page.locator('.gallery-main').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(mainImage).toHaveAttribute('src', secondImageUrl!);
+    await expect(page.locator('.gallery-counter')).toHaveText('2 / 2');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const gallery = page.locator('.gallery-main');
+    await gallery.dispatchEvent('pointerdown', {
+      pointerId: 1, pointerType: 'touch', clientX: 260, clientY: 120, buttons: 1,
+    });
+    await gallery.dispatchEvent('pointerup', {
+      pointerId: 1, pointerType: 'touch', clientX: 70, clientY: 122, buttons: 0,
+    });
+    await expect(page.locator('.gallery-counter')).toHaveText('2 / 2');
+    await expect(mainImage).toHaveAttribute('src', secondImageUrl!);
+    await expect(thumbnails.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('single, missing and invalid product images hide unnecessary navigation and use the fallback', async ({ page }) => {
+    await page.goto('/product/gentle-baby-lotion');
+    await expect(page.locator('.gallery-main > img')).toBeVisible();
+    await expect(page.locator('.gallery-thumbs')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /product image/i })).toHaveCount(0);
+
+    let imageScenario: 'missing' | 'invalid' = 'missing';
+    await page.route('**/api/catalog/products/gentle-baby-lotion', async route => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      payload.product.images = imageScenario === 'missing'
+        ? []
+        : [{ url: 'https://invalid.invalid/missing-product-image.png', alt: 'Unavailable image' }];
+      payload.variants = payload.variants.map((variant: any) => ({ ...variant, images: [] }));
+      await route.fulfill({ response, json: payload });
+    });
+    await page.reload();
+    await expect(page.locator('.gallery-main > img')).toHaveAttribute('src', '/images/ref/prod-muslin.webp');
+    await expect(page.locator('.gallery-thumbs')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /product image/i })).toHaveCount(0);
+
+    imageScenario = 'invalid';
+    await page.route('https://invalid.invalid/**', route => route.abort());
+    await page.reload();
+    await expect(page.locator('.gallery-main > img')).toHaveAttribute('src', '/images/ref/prod-muslin.webp');
+    await expect(page.locator('.gallery-thumbs')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /product image/i })).toHaveCount(0);
+  });
+
   test('guest can follow the homepage shop CTA without signing in', async ({ page }) => {
     await page.goto('/');
     const shopLink = page.locator('.hero-actions a.btn-primary');
@@ -301,6 +364,23 @@ test.describe('storefront routes and quality', () => {
         await expect(grid.locator('.pcard').first()).toBeVisible();
         const columns = await grid.evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
         expect(columns, `${route} should have two columns at ${width}px`).toBe(2);
+        const cardImageStyles = await grid.locator('.pcard').first().evaluate(card => {
+          const media = card.querySelector('.pcard-media')!;
+          const image = media.querySelector('img')!;
+          const title = card.querySelector('.pcard-name')!;
+          const mediaRect = media.getBoundingClientRect();
+          const titleStyle = getComputedStyle(title);
+          return {
+            imageRatio: mediaRect.height / mediaRect.width,
+            objectFit: getComputedStyle(image).objectFit,
+            titleLines: titleStyle.getPropertyValue('-webkit-line-clamp'),
+            titleDisplay: titleStyle.display,
+            titleClass: title.className,
+          };
+        });
+        expect(cardImageStyles.imageRatio, `${route} image ratio at ${width}px`).toBeCloseTo(1, 2);
+        expect(cardImageStyles.objectFit).toBe('cover');
+        expect(cardImageStyles.titleLines, JSON.stringify(cardImageStyles)).toBe('2');
         await expectNoHorizontalOverflow(page);
       }
 
@@ -311,6 +391,25 @@ test.describe('storefront routes and quality', () => {
       expect(homeColumns, `homepage should have two columns at ${width}px`).toBe(2);
       await expectNoHorizontalOverflow(page);
     }
+  });
+
+  test('compact product cards preserve price, wishlist, cart and product navigation', async ({ page }) => {
+    await page.goto('/shop?q=cotton');
+    const card = page.locator('.pcard').first();
+    await expect(card).toBeVisible();
+    const name = await card.locator('.pcard-name').innerText();
+    const productHref = await card.locator('.pcard-name').getAttribute('href');
+    expect(productHref).toMatch(/^\/product\//);
+    await expect(card.locator('.pcard-price')).toBeVisible();
+    await expect(card.locator('.pcard-price s')).toBeVisible();
+
+    await card.getByRole('button', { name: `Save ${name} to wishlist` }).click();
+    await expect(card.getByRole('button', { name: `Remove ${name} from wishlist` })).toHaveAttribute('aria-pressed', 'true');
+    await card.getByRole('button', { name: `Add ${name} to bag` }).click();
+    await expect(card.locator('.pcard-stepper')).toBeVisible();
+
+    await card.locator('.pcard-name').click();
+    await page.waitForURL(url => `${url.pathname}${url.search}` === productHref);
   });
 
   test('login password visibility can be toggled', async ({ page }) => {
@@ -372,27 +471,37 @@ test.describe('storefront routes and quality', () => {
     }
   });
 
-  test('admin account menu actions share one aligned style', async ({ page }) => {
-    await login(page, ADMIN, '/shop');
-    await page.goto('/shop');
-    await page.locator('.account-btn').click();
-    const actions = page.locator('.account-menu-action');
-    await expect(actions).toHaveCount(3);
-    await expect(page.locator('.account-menu-action').filter({ hasText: 'Dashboard' })).toBeVisible();
-    await expect(page.locator('.account-menu-action').filter({ hasText: 'My bag' })).toBeVisible();
-    await expect(page.locator('.account-menu-action').filter({ hasText: 'Log out' })).toBeVisible();
-    const styles = await actions.evaluateAll(elements => elements.map(element => {
-      const style = getComputedStyle(element);
-      return [style.display, style.alignItems, style.minHeight, style.padding, style.gap];
-    }));
-    expect(new Set(styles.map(style => JSON.stringify(style))).size, JSON.stringify(styles)).toBe(1);
+  test('profile dropdown keeps core actions and omits secondary links on desktop and mobile', async ({ page }) => {
+    await login(page, CUSTOMER, '/shop');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.locator('.account-btn').click();
+      const menu = page.locator('.account-menu');
+      await expect(menu).toBeVisible();
+      await expect(menu.getByText('Saved items', { exact: true })).toHaveCount(0);
+      await expect(menu.getByText('Notifications', { exact: true })).toHaveCount(0);
+      const actions = menu.locator('.account-menu-action');
+      await expect(actions).toHaveCount(3);
+      await expect(actions.filter({ hasText: 'My account & orders' })).toHaveAttribute('href', '/account');
+      await expect(actions.filter({ hasText: 'My bag' })).toHaveAttribute('href', '/cart');
+      await expect(actions.filter({ hasText: 'Log out' })).toBeVisible();
+      const styles = await actions.evaluateAll(elements => elements.map(element => {
+        const style = getComputedStyle(element);
+        return [style.display, style.alignItems, style.minHeight, style.padding, style.gap];
+      }));
+      expect(new Set(styles.map(style => JSON.stringify(style))).size, JSON.stringify(styles)).toBe(1);
+      await page.locator('.account-btn').click();
+    }
   });
 
   test('customer account menu shows account and orders as a shared action', async ({ page }) => {
     await login(page, CUSTOMER, '/shop');
     await page.locator('.account-btn').click();
-    await expect(page.locator('.account-menu-action')).toHaveCount(3);
-    await expect(page.locator('.account-menu-action').filter({ hasText: 'My account & orders' })).toBeVisible();
+    const menu = page.locator('.account-menu');
+    await expect(menu.locator('.account-menu-action')).toHaveCount(3);
+    await expect(menu.locator('.account-menu-action').filter({ hasText: 'My account & orders' })).toBeVisible();
+    await expect(menu.getByText('Saved items', { exact: true })).toHaveCount(0);
+    await expect(menu.getByText('Notifications', { exact: true })).toHaveCount(0);
   });
 
   test('scrollytelling story changes active chapter on scroll and has static reduced-motion equivalent', async ({ browser }) => {

@@ -10,9 +10,9 @@ export function ProductImage({ src, alt, fallback = FALLBACK_PRODUCT_IMAGE, ...r
   alt: string;
   fallback?: string;
 } & React.ImgHTMLAttributes<HTMLImageElement>) {
-  const [current, setCurrent] = useState(src || fallback);
-  const [triedFallback, setTriedFallback] = useState(false);
-  const effective = current || fallback;
+  const requested = src || fallback;
+  const [imageState, setImageState] = useState({ src: requested, failed: false });
+  const effective = imageState.src === requested && imageState.failed ? fallback : requested;
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -20,12 +20,7 @@ export function ProductImage({ src, alt, fallback = FALLBACK_PRODUCT_IMAGE, ...r
       src={effective}
       alt={alt}
       onError={(e) => {
-        if (!triedFallback && effective !== fallback) {
-          setTriedFallback(true);
-          setCurrent(fallback);
-        } else if (effective !== fallback) {
-          setCurrent(fallback);
-        }
+        if (effective !== fallback) setImageState({ src: requested, failed: true });
         rest.onError?.(e);
       }}
     />

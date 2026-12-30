@@ -152,12 +152,6 @@ export function Header() {
                     <a className="account-menu-action" href="/cart" onClick={gateClick('/cart')}>
                       <Icon name="bag" size={17} /><span>My bag</span>
                     </a>
-                    <Link className="account-menu-extra" href="/wishlist">
-                      <Icon name="heart" size={17} /><span>Saved items</span>
-                    </Link>
-                    <Link className="account-menu-extra" href="/account/notifications">
-                      <Icon name="bell" size={17} /><span>Notifications</span>
-                    </Link>
                     <button type="button" className="account-menu-action" onClick={() => { setAccountOpen(false); logout(); }}>
                       <Icon name="logout" size={17} /><span>Log out</span>
                     </button>
@@ -364,8 +358,6 @@ export function Header() {
         .account-menu-head { padding: 10px 12px 12px; border-bottom: 1px solid var(--line); margin-bottom: 6px; display: flex; flex-direction: column; }
         .account-menu-head strong { font-size: .9rem; }
         .account-menu-head span { font-size: .75rem; color: var(--nav-muted); overflow: hidden; text-overflow: ellipsis; }
-        .account-menu-extra { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; font-size: .88rem; font-weight: var(--nav-weight); color: var(--ink); text-decoration: none; }
-        .account-menu-extra:hover { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); }
         .mega { position: absolute; left: 0; right: 0; top: 100%; border-inline: 0; border-top: 0; box-shadow: 0 24px 50px rgb(41 35 59 / .1); padding: 26px 0 30px; animation: mega-in .2s ease; }
         @keyframes mega-in { from { opacity: 0; transform: translateY(-6px); } }
         .mega-grid { display: grid; grid-template-columns: 1.35fr .65fr 1fr; gap: 34px; }

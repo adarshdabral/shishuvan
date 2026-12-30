@@ -69,7 +69,7 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
     <article className="pcard">
       <div className="pcard-media">
         <Link href={href} aria-label={`View ${product.name}`} className="pcard-img-link">
-          <ProductImage src={img} alt={product.name} loading="lazy" />
+          <ProductImage className="pcard-product-image" src={img} alt={product.name} loading="lazy" />
         </Link>
         <div className="pcard-tags">
           {badge && <span className="badge badge-ink">{badge}</span>}
@@ -154,19 +154,19 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
       <style jsx>{`
         .pcard { background: #fff; border: 1px solid var(--line); border-radius: 24px; overflow: hidden; display: flex; flex-direction: column; transition: transform .28s ease, box-shadow .28s ease, border-color .28s ease; }
         .pcard:hover { transform: translateY(-5px); box-shadow: 0 20px 44px rgb(76 29 149 / .13); border-color: rgb(var(--brand-200)); }
-        .pcard-media { position: relative; aspect-ratio: 4 / 4.6; background: rgb(var(--brand-50)); overflow: hidden; }
+        .pcard-media { position: relative; aspect-ratio: 1 / 1; background: rgb(var(--brand-50)); overflow: hidden; }
         .pcard-img-link { display: block; width: 100%; height: 100%; }
-        .pcard-media img { width: 100%; height: 100%; object-fit: cover; transition: transform .6s cubic-bezier(.2,.8,.2,1); }
-        .pcard:hover .pcard-media img { transform: scale(1.06); }
+        .pcard-media :global(.pcard-product-image) { width: 100%; height: 100%; object-fit: cover; transition: transform .6s cubic-bezier(.2,.8,.2,1); }
+        .pcard:hover .pcard-media :global(.pcard-product-image) { transform: scale(1.06); }
         .pcard-tags { position: absolute; top: 12px; left: 12px; display: flex; gap: 6px; flex-wrap: wrap; z-index: 2; }
         .pcard-wish { position: absolute; top: 12px; right: 12px; z-index: 2; width: 38px; height: 38px; min-height: 38px; border-radius: 50%; border: 1px solid rgb(var(--line-rgb) / .8); background: rgb(255 255 255 / .94); color: var(--ink); display: grid; place-items: center; transition: all .2s; }
         .pcard-wish:hover { color: rgb(var(--blush-600)); border-color: rgb(var(--blush-200)); transform: scale(1.08); }
         .pcard-wish.active { color: rgb(var(--blush-500)); background: rgb(var(--blush-50)); }
-        .pcard-body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+        .pcard-body { padding: 14px 15px 15px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
         .pcard-meta { font-size: .74rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: rgb(var(--brand-700)); display: flex; gap: 6px; }
         .pcard-meta .dot { color: var(--ink3); }
-        .pcard-name { font-size: 1.05rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.3; color: var(--ink); }
-        .pcard-name:hover { color: rgb(var(--brand-700)); }
+        .pcard :global(.pcard-name) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 1.05rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.3; color: var(--ink); }
+        .pcard :global(.pcard-name:hover) { color: rgb(var(--brand-700)); }
         .pcard-sub { font-size: .82rem; color: var(--ink2); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
         .pcard-age-groups { display: flex; flex-wrap: wrap; gap: 5px; }
         .age-tag { font-size: .7rem; font-weight: 700; padding: 4px 9px; border-radius: 99px; background: rgb(var(--blush-50)); color: rgb(var(--brand-700)); border: 1px solid rgb(var(--brand-100)); }
@@ -175,7 +175,7 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
         button.age-chip { cursor: pointer; transition: all .16s; }
         button.age-chip:hover { border-color: rgb(var(--brand-300)); color: rgb(var(--brand-700)); }
         .age-chip.selected { background: rgb(var(--blush-100)); color: rgb(var(--blush-600)); border-color: rgb(var(--blush-200)); }
-        .pcard-bottom { margin-top: auto; padding-top: 12px; display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+        .pcard-bottom { margin-top: auto; padding-top: 8px; display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
         .pcard-price { font-size: 1.2rem; font-weight: 700; letter-spacing: -.02em; }
         .pcard-price s { font-size: .84rem; font-weight: 500; color: var(--ink3); margin-left: 7px; }
         .pcard-stock { font-size: .73rem; color: var(--mint); display: flex; align-items: center; gap: 5px; margin-top: 2px; font-weight: 600; }
@@ -194,7 +194,7 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
           .pcard { border-radius: 16px; }
           .pcard-body { padding: 10px 11px 12px; gap: 5px; }
           .pcard-meta { flex-wrap: wrap; gap: 4px; font-size: .64rem; letter-spacing: .02em; }
-          .pcard-name { font-size: .9rem; line-height: 1.25; overflow-wrap: anywhere; }
+          .pcard :global(.pcard-name) { font-size: .9rem; line-height: 1.25; overflow-wrap: anywhere; }
           .pcard-sub { font-size: .72rem; }
           .pcard-age-groups, .pcard-ages { gap: 4px; }
           .age-tag, .age-chip { padding: 3px 7px; font-size: .64rem; }
