@@ -15,15 +15,32 @@ export const AGE_GROUPS = Object.freeze([
   { label: '3–5Y', minAgeMonths: 36, maxAgeMonths: 60 },
 ]);
 
-export const AGE_GROUP_LABELS = Object.freeze(AGE_GROUPS.map((g) => g.label));
+// Universal option: products tagged "All Ages" suit every age stage and remain
+// visible under any age filter. It is a manual admin choice only and is never
+// auto-derived from variant age ranges.
+export const ALL_AGES_LABEL = 'All Ages';
+
+export const AGE_GROUP_LABELS = Object.freeze([
+  ...AGE_GROUPS.map((g) => g.label),
+  ALL_AGES_LABEL,
+]);
 
 // Lookup label -> { min, max } for range-based overlap calculations.
-export const AGE_GROUP_RANGES = Object.freeze(
-  Object.fromEntries(AGE_GROUPS.map((g) => [g.label, { min: g.minAgeMonths, max: g.maxAgeMonths }]))
-);
+export const AGE_GROUP_RANGES = Object.freeze({
+  ...Object.fromEntries(AGE_GROUPS.map((g) => [g.label, { min: g.minAgeMonths, max: g.maxAgeMonths }])),
+  [ALL_AGES_LABEL]: { min: 0, max: 240 },
+});
 
 export function isValidAgeGroup(value) {
   return AGE_GROUP_LABELS.includes(value);
+}
+
+// "All Ages" is a universal selection: combining it with specific stages is
+// redundant, so normalize any selection containing it to just ["All Ages"].
+export function normalizeAgeGroupSelection(labels) {
+  const list = Array.isArray(labels) ? labels : [];
+  const unique = [...new Set(list.filter((label) => AGE_GROUP_LABELS.includes(label)))];
+  return unique.includes(ALL_AGES_LABEL) ? [ALL_AGES_LABEL] : unique;
 }
 
 // Parse a delimited list of age groups from CSV/API input, rejecting any
@@ -42,7 +59,7 @@ export function parseAgeGroupList(value) {
       invalid.push(label);
     }
   }
-  return { labels, invalid };
+  return { labels: normalizeAgeGroupSelection(labels), invalid };
 }
 
 // Derive global age groups strictly from verified variant age ranges:

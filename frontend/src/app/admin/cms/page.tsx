@@ -42,7 +42,6 @@ const CTA_GUIDE = [
   { page: 'Sign in', purpose: 'Open the login page', route: '/login', instructions: 'Enter /login.' },
   { page: 'Register', purpose: 'Create a customer account', route: '/register', instructions: 'Enter /register.' },
   { page: 'Our Story', purpose: 'Homepage story/brand chapter', route: '/#campaign', instructions: 'Use / for the full homepage or /#campaign to jump to the Brand Story section.' },
-  { page: 'Growing stages', purpose: 'Jump to age stages on the homepage', route: '/#growing', instructions: 'Use /#growing to open the age-stage section.' },
   { page: 'FAQs', purpose: 'Jump to homepage FAQs', route: '/#faqs', instructions: 'Use /#faqs to jump to Frequently Asked Questions.' },
 ];
 

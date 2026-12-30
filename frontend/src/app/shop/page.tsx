@@ -103,8 +103,14 @@ function ShopInner() {
     setQ(''); setCategory(''); setAgeGroups([]); setGender('');
     setMinPrice(''); setMaxPrice(''); setInStock(false); setSort('featured'); setPage(1);
   };
+  const ALL_AGES = 'All Ages';
   const toggleAge = (label: string) => {
-    setAgeGroups(current => current.includes(label) ? current.filter(a => a !== label) : [...current, label]);
+    setAgeGroups(current => {
+      if (label === ALL_AGES) return current.includes(ALL_AGES) ? [] : [ALL_AGES];
+      if (current.includes(ALL_AGES)) return [label];
+      return current.includes(label) ? current.filter(a => a !== label) : [...current, label];
+    });
+    setPage(1);
   };
 
   const activeFilters: { label: string; clear: () => void }[] = [];
@@ -132,18 +138,6 @@ function ShopInner() {
       </PageHero>
 
       <div className="wrap shop-body">
-        {/* Age quick-strip */}
-        <div className="age-strip">
-          <span className="age-strip-label"><Icon name="sparkle" size={16} /> Shop by age</span>
-          <div className="age-strip-chips">
-            <button className={`chip soft ${!ageGroups.length ? 'active' : ''}`} onClick={() => setAgeGroups([])}>All ages</button>
-            {(meta?.ageGroups || []).map((a: any) => (
-              <button key={a.label} type="button" aria-pressed={ageGroups.includes(a.label)}
-                className={`chip soft ${ageGroups.includes(a.label) ? 'active' : ''}`} onClick={() => toggleAge(a.label)}>{a.label}</button>
-            ))}
-          </div>
-        </div>
-
         <div className="shop-layout">
           <aside className={`filter-panel ${filtersOpen ? 'open' : ''}`} aria-label="Product filters">
             <div className="filter-head">
@@ -158,6 +152,18 @@ function ShopInner() {
                 <option value="">All categories</option>
                 {(meta?.categories || []).map((c: any) => <option key={c._id} value={c.slug}>{c.name}</option>)}
               </select>
+            </div>
+
+            <div className="filter-group">
+              <span className="label">Age group</span>
+              <div className="chip-row" role="group" aria-label="Filter by age group">
+                {[...(meta?.selectableAgeGroups || []), 'All Ages'].filter((v, i, arr) => arr.indexOf(v) === i).map((label: string) => (
+                  <button key={label} type="button" className={`chip ${ageGroups.includes(label) ? 'active' : ''}`}
+                    aria-pressed={ageGroups.includes(label)} onClick={() => toggleAge(label)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="filter-group">
@@ -184,7 +190,7 @@ function ShopInner() {
               <label className="check-row"><input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> In stock only</label>
             </div>
 
-            <div className="filter-note"><Icon name="info" size={16} /><span>Age groups are store-wide product attributes. Select multiple stages to broaden your results.</span></div>
+            <div className="filter-note"><Icon name="info" size={16} /><span>Age groups are store-wide product attributes. Select multiple stages to broaden your results, or All Ages to see products for every stage.</span></div>
           </aside>
 
           <div className="catalog">
@@ -257,9 +263,6 @@ function ShopInner() {
         .shop-search-input { flex: 1; border: 0; outline: none; background: transparent; min-width: 0; font-size: .95rem; color: var(--ink); }
         .shop-search-clear { background: none; border: 0; color: var(--ink2); padding: 4px; display: grid; place-items: center; }
         .shop-body { padding-top: 30px; }
-        .age-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 16px 20px; background: #fff; border: 1px solid var(--line); border-radius: 20px; margin-bottom: 28px; }
-        .age-strip-label { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: .88rem; color: rgb(var(--brand-700)); white-space: nowrap; }
-        .age-strip-chips { display: flex; gap: 8px; flex-wrap: wrap; }
         .shop-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 28px; align-items: start; }
         .filter-panel { background: #fff; border: 1px solid var(--line); border-radius: 22px; padding: 20px; position: sticky; top: calc(var(--header-h) + 20px); display: grid; gap: 20px; }
         .filter-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }

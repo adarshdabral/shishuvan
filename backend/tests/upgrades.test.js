@@ -130,6 +130,9 @@ test('auth works and predefined global age groups are exposed consistently', asy
   const publicMeta = await req('/api/catalog/filters/meta');
   assert.deepEqual(publicMeta.data.ageGroups.map((a) => a.label), EXPECTED_AGE_GROUPS);
   assert.deepEqual(publicMeta.data.predefinedAgeGroups, EXPECTED_AGE_GROUPS);
+  assert.equal(adminMeta.data.allAgesLabel, 'All Ages');
+  assert.deepEqual(publicMeta.data.selectableAgeGroups, [...EXPECTED_AGE_GROUPS, 'All Ages']);
+  assert.equal(publicMeta.data.allAgesLabel, 'All Ages');
 });
 
 test('category merchandising: append new categories, reorder persistently and hide/show', async () => {
@@ -204,6 +207,35 @@ test('specifications, age groups validation and variant-attribute search', async
   const detail2 = await req('/api/catalog/products/muslin-wonder-wrap');
   assert.deepEqual(detail2.data.product.specifications.map(({ key, value }) => ({ key, value })), [{ key: 'Material', value: 'GOTS muslin' }]);
   assert.deepEqual(detail2.data.product.ageGroups, ['3–6M']);
+
+  // "All Ages" is universal: it normalizes away specific stages and matches every filter.
+  const universal = await req(`/api/admin/products/${productId}`, {
+    method: 'PUT', cookie: adminCookie,
+    json: { ageGroups: ['0–3M', 'All Ages'] },
+  });
+  assert.equal(universal.status, 200);
+  assert.deepEqual(universal.data.product.ageGroups, ['All Ages']);
+  for (const age of ['0–3M', '18–24M', '3–5Y', 'All Ages']) {
+    const filtered = await req(`/api/catalog/products?ageGroup=${encodeURIComponent(age)}`);
+    assert.ok(filtered.data.products.some((p) => p._id === productId), `All Ages product missing for ${age}`);
+  }
+  const adminFiltered = await req(`/api/admin/products?ageGroup=${encodeURIComponent('18–24M')}`, { cookie: adminCookie });
+  assert.ok(adminFiltered.data.products.some((p) => p._id === productId));
+  const bulkUniversal = await req('/api/admin/products/bulk', {
+    method: 'POST', cookie: adminCookie,
+    json: { ids: [productId], action: 'set_age_groups', ageGroups: ['3–5Y', 'All Ages'] },
+  });
+  assert.equal(bulkUniversal.status, 200);
+  const afterBulk = await req(`/api/admin/products/${productId}`, { cookie: adminCookie });
+  assert.deepEqual(afterBulk.data.product.ageGroups, ['All Ages']);
+
+  // Older products with no ageGroups array still render and remain discoverable.
+  await models.Product.collection.updateOne({ _id: new mongoose.Types.ObjectId(productId) }, { $unset: { ageGroups: '' } });
+  const legacyDetail = await req('/api/catalog/products/muslin-wonder-wrap');
+  assert.equal(legacyDetail.status, 200);
+  assert.deepEqual(legacyDetail.data.product.ageGroups, []);
+  const legacyCatalog = await req('/api/catalog/products?ageGroup=0%E2%80%933M');
+  assert.equal(legacyCatalog.status, 200);
 });
 
 test('product lifecycle: active toggle, archive/restore, permanent deletion and order protection', async () => {

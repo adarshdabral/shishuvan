@@ -25,7 +25,7 @@ export default function AdminProductDetailPage() {
   const load = async () => {
     const [p, c, a] = await Promise.all([api(`/admin/products/${params.id}`), api('/admin/categories'), api('/admin/age-groups')]);
     setData(p); setCategories(c.categories || []);
-    setAgeOptions(a.ageGroups?.map((x: any) => x.label) || []);
+    setAgeOptions(a.selectableAgeGroups || [...(a.ageGroups?.map((x: any) => x.label) || []), a.allAgesLabel].filter(Boolean));
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load().catch((e:any)=>setErr(e.message)); }, [params.id]);

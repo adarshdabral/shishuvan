@@ -6,7 +6,7 @@ import { Category } from '../models/Category.js';
 import { InventoryMovement } from '../models/InventoryMovement.js';
 import { ActivityLog } from '../models/ActivityLog.js';
 import { HttpError } from '../utils/httpError.js';
-import { parseAgeGroupList } from '../lib/ageGroups.js';
+import { AGE_GROUP_LABELS, ALL_AGES_LABEL, parseAgeGroupList } from '../lib/ageGroups.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 
 function slugify(s) { return String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
@@ -39,7 +39,7 @@ export async function downloadCsvTemplate(_req, res) {
       lowStockThreshold: '5',
       variantImageUrl: '',
       tags: 'baby,soft,clothing',
-      ageGroups: '0–3M|3–6M|6–9M',
+      ageGroups: 'All Ages',
       specifications: 'Material:Soft cotton|Care:Machine wash gentle'
     }
   ];
@@ -126,7 +126,7 @@ export async function importProductsCsv(req, res) {
 
       const { labels: ageGroups, invalid: invalidAgeGroups } = parseAgeGroupList(row.ageGroups);
       if (invalidAgeGroups.length) {
-        throw new Error(`Invalid ageGroups: ${invalidAgeGroups.join(', ')}. Allowed: 0–3M, 3–6M, 6–9M, 6–12M, 9–12M, 12–18M, 18–24M, 1–2Y, 2–3Y, 3–5Y`);
+        throw new Error(`Invalid ageGroups: ${invalidAgeGroups.join(', ')}. Allowed: ${AGE_GROUP_LABELS.join(', ')}`);
       }
       const specs = [];
       if (String(row.specifications || '').trim()) {

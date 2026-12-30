@@ -166,7 +166,7 @@ test.describe('storefront routes and quality', () => {
     const mainNav = page.locator('.main-nav');
     const desktopLinks = await mainNav.locator('a, button')
       .evaluateAll(elements => elements.map(element => element.textContent?.trim()));
-    expect(desktopLinks).toEqual(['Our Story', 'All Products', 'Shop by Category', 'Shop by Age', 'Collections']);
+    expect(desktopLinks).toEqual(['Our Story', 'All Products', 'Shop by Category', 'Collections']);
     const navStyles = await mainNav.evaluate(nav => {
       const style = getComputedStyle(nav);
       const items = Array.from(nav.querySelectorAll('a, button')).map(element => {
@@ -202,7 +202,7 @@ test.describe('storefront routes and quality', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Open menu' }).click();
     await expect(page.locator('.mmenu a[href="/shop"]').first()).toHaveAttribute('aria-current', 'page');
-    await expect(page.locator('.mmenu a[href="/#growing"]')).toBeVisible();
+    await expect(page.locator('.mmenu a[href="/#campaign"]')).toBeVisible();
   });
 
   test('login password visibility can be toggled', async ({ page }) => {

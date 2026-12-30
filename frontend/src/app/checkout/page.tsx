@@ -9,18 +9,18 @@ import { clearGuestCart, mergeGuestCartIntoAccount, readGuestCart, readGuestExtr
 import { EmptyState, Icon, LoadingState, PageHero, StatusBadge } from '@/components/ui';
 
 const IDEMPOTENCY_KEY = 'shishuvan_checkout_idempotency';
-const CHECKOUT_SCRIPT = 'https://checkout.razorpay.com/v1/checkout.js';
-let scriptPromise: Promise<void> | null = null;
+const CASHFREE_SCRIPT = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+let scriptPromise: Promise<any> | null = null;
 
-function loadPaymentScript(): Promise<void> {
+function loadCashfreeSdk(): Promise<any> {
   if (typeof window === 'undefined') return Promise.reject(new Error('Payment is unavailable'));
-  if ((window as any).Razorpay) return Promise.resolve();
+  if ((window as any).Cashfree) return Promise.resolve((window as any).Cashfree);
   if (!scriptPromise) {
     scriptPromise = new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = CHECKOUT_SCRIPT;
+      s.src = CASHFREE_SCRIPT;
       s.async = true;
-      s.onload = () => resolve();
+      s.onload = () => resolve((window as any).Cashfree);
       s.onerror = () => { scriptPromise = null; reject(new Error('Payment is temporarily unavailable. Please try again.')); };
       document.head.appendChild(s);
     });
@@ -52,8 +52,9 @@ function clearCheckoutKeys() {
 
 type PaymentIntent = {
   provider: string;
-  keyId?: string;
+  environment?: string;
   orderId: string;
+  paymentSessionId?: string;
   amount: number;
   currency: string;
   status: string;
@@ -81,6 +82,7 @@ function CheckoutInner() {
     fullName: '', phone: '', email: '', line1: '', line2: '', city: '', state: '', pincode: '', country: 'India'
   });
   const [savedAddresses, setSavedAddresses] = useState<any[]>([]);
+  const [paymentsEnabled, setPaymentsEnabled] = useState(true);
 
   useEffect(() => {
     const savedAddress = window.sessionStorage.getItem('shishuvan_checkout_address');
@@ -97,7 +99,45 @@ function CheckoutInner() {
 
   useEffect(() => {
     if (user) api('/profile/me').then(r => setSavedAddresses(r.user?.addresses || [])).catch(() => {});
+    api('/catalog/settings').then(r => setPaymentsEnabled(r.settings?.paymentsEnabled !== false)).catch(() => {});
   }, [user]);
+
+  // Cashfree Hosted Checkout returns the shopper to /checkout?order_id=...
+  // Poll the order until the signed webhook confirms payment server-side.
+  useEffect(() => {
+    const returnOrderId = new URLSearchParams(window.location.search).get('order_id');
+    if (!returnOrderId) return;
+    let cancelled = false;
+    setVerifying(true);
+    (async () => {
+      for (let attempt = 0; attempt < 8 && !cancelled; attempt++) {
+        try {
+          const res = await api(`/orders/my/${encodeURIComponent(returnOrderId)}`);
+          const o = res.order;
+          if (o?.paymentStatus === 'paid') {
+            setActiveOrder(o);
+            setStage('success');
+            clearCheckoutKeys();
+            window.history.replaceState({}, '', '/checkout');
+            return;
+          }
+          if (o && ['failed', 'cancelled'].includes(o.paymentStatus)) {
+            setActiveOrder(o);
+            setStage('failed');
+            window.history.replaceState({}, '', '/checkout');
+            return;
+          }
+        } catch { /* keep polling while webhook is in flight */ }
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+      if (!cancelled) {
+        setPayError('We are still confirming your payment with the gateway. Check your order page in a moment.');
+        setStage('failed');
+        window.history.replaceState({}, '', '/checkout');
+      }
+    })().finally(() => { if (!cancelled) setVerifying(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => { (async () => {
     try {
@@ -170,29 +210,17 @@ function CheckoutInner() {
       return;
     }
     try {
-      await loadPaymentScript();
-      const RazorpayCtor = (window as any).Razorpay;
-      if (!RazorpayCtor) throw new Error('Payment is temporarily unavailable. Please try again.');
-      const options = {
-        key: paymentIntent.keyId,
-        amount: paymentIntent.amount,
-        currency: paymentIntent.currency,
-        name: 'ShishuVan',
-        description: `Order ${order.orderNumber}`,
-        order_id: paymentIntent.orderId,
-        prefill: { name: addr.fullName, email: addr.email, contact: addr.phone },
-        theme: { color: '#8b5cf6' },
-        handler: (response: any) => {
-          verifyOrder(order, response.razorpay_payment_id, response.razorpay_signature);
-        },
-        modal: { ondismiss: () => markFailed(order) },
-      };
-      const rzp = new RazorpayCtor(options);
-      rzp.open();
+      const CashfreeFactory = await loadCashfreeSdk();
+      if (typeof CashfreeFactory !== 'function') throw new Error('Payment is temporarily unavailable. Please try again.');
+      if (!paymentIntent.paymentSessionId) throw new Error('Payment session is not ready. Please try again.');
+      const cf = await CashfreeFactory({ mode: paymentIntent.environment === 'production' ? 'production' : 'sandbox' });
+      // Hosted Web Checkout redirects to CASHFREE_RETURN_URL on completion;
+      // the server confirms payment via the signed webhook and direct API check.
+      await cf.checkout({ paymentSessionId: paymentIntent.paymentSessionId, redirectTarget: '_self' });
     } catch (e: any) {
       await markFailed(order, e.message);
     }
-  }, [addr, markFailed, verifyOrder]);
+  }, [markFailed]);
 
   const placeOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -436,6 +464,11 @@ function CheckoutInner() {
                   </div>
                   <Icon name="shield" size={22} />
                 </div>
+                {!paymentsEnabled && (
+                  <p className="notice notice--warning" style={{ marginBottom: 14, fontSize: '.86rem' }}>
+                    Online payments are temporarily unavailable. Your bag is saved; please check back shortly before placing your order.
+                  </p>
+                )}
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, padding: 16, borderRadius: 16, border: '1.5px solid rgb(var(--brand-200))', background: 'rgb(var(--brand-50))' }}>
                   <input type="radio" checked readOnly style={{ marginTop: 5, width: 18, height: 18, accentColor: 'var(--primary)' }} />
                   <div style={{ flex: 1 }}>
@@ -455,10 +488,12 @@ function CheckoutInner() {
                 }
               }} />
 
-              <button type="submit" className="btn btn-primary btn-lg" disabled={placing || verifying}>
-                {placing || verifying ? <><span className="spinner" /> {verifying ? 'Confirming payment…' : 'Preparing payment…'}</> : user
-                  ? <>Pay {formatINR(cart.grandTotal)} <Icon name="arrow" size={18} className="arr" /></>
-                  : <>Sign in to continue <Icon name="arrow" size={18} className="arr" /></>}
+              <button type="submit" className="btn btn-primary btn-lg" disabled={placing || verifying || !paymentsEnabled}>
+                {placing || verifying ? <><span className="spinner" /> {verifying ? 'Confirming payment…' : 'Preparing payment…'}</> : !paymentsEnabled
+                  ? 'Payments temporarily unavailable'
+                  : user
+                    ? <>Pay {formatINR(cart.grandTotal)} <Icon name="arrow" size={18} className="arr" /></>
+                    : <>Sign in to continue <Icon name="arrow" size={18} className="arr" /></>}
               </button>
             </div>
 

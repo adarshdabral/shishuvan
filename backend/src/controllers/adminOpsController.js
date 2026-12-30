@@ -19,7 +19,8 @@ import { getStoreSettings, updateStoreSettings } from '../services/settingsServi
 import { getHomeContentRecord, saveHomeContent, resetHomeContent } from '../services/homeContentService.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
 import { notifyCustomer, notifyAdmin } from '../services/notificationService.js';
-import { createProviderRefund } from '../services/razorpayService.js';
+import { createProviderRefund as createCashfreeRefund } from '../services/cashfreeService.js';
+import { createProviderRefund as createLegacyRazorpayRefund } from '../services/razorpayService.js';
 
 // ---------- ORDERS ----------
 const allowedTransitions = {
@@ -234,7 +235,16 @@ export async function createOrderRefund(req, res) {
   if (data.type === 'provider') {
     if (!payment.providerPaymentId) throw new HttpError(400, 'No provider payment ID is available for an automatic refund');
     try {
-      const result = await createProviderRefund({ paymentId: payment.providerPaymentId, amountInr: amount, reason: data.reason });
+      // Historical Razorpay orders keep their original provider for refunds;
+      // all newer orders are refunded through Cashfree.
+      const result = payment.provider === 'razorpay'
+        ? await createLegacyRazorpayRefund({ paymentId: payment.providerPaymentId, amountInr: amount, reason: data.reason })
+        : await createCashfreeRefund({
+            orderId: payment.providerOrderId,
+            paymentId: payment.providerPaymentId,
+            amountInr: amount,
+            reason: data.reason,
+          });
       providerRefundId = result.id;
       refundStatus = result.status;
     } catch (error) {

@@ -524,7 +524,7 @@ export function ClosingTransition({ gate }: { gate: Gate }) {
         </button>
       )}
       {c.secondaryCta.label && (
-        <a className="btn btn-outline btn-lg" style={{ color: 'rgb(var(--brand-700))', borderColor: 'rgb(var(--brand-400))', backgroundColor: 'rgb(255 255 255 / .78)' }} href={c.secondaryCta.link || '#growing'}>
+        <a className="btn btn-outline btn-lg" style={{ color: 'rgb(var(--brand-700))', borderColor: 'rgb(var(--brand-400))', backgroundColor: 'rgb(255 255 255 / .78)' }} href={c.secondaryCta.link || '#campaign'}>
           {c.secondaryCta.label} <Icon name="chevron" size={17} />
         </a>
       )}

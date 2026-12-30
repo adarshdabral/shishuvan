@@ -101,9 +101,10 @@ Checkout uses a server-side payment flow:
 3. `POST /api/orders/:id/fail-payment` releases reserved stock and coupon usage; `POST /api/orders/:id/retry-payment` re-reserves stock and creates a fresh provider order on the same order record.
 4. `POST /api/webhooks/razorpay` verifies the `X-Razorpay-Signature` HMAC-SHA256 against the raw request body using `RAZORPAY_WEBHOOK_SECRET` and reconciles payment events asynchronously.
 
-Optional operational environment variables:
-- `NOTIFICATION_WEBHOOK_URL`: HTTPS endpoint for customer email/SMS delivery and password-reset links. When unset, customer notifications remain in the in-app inbox and password resets expose a single-use development link only when `NODE_ENV !== 'production'`.
-- `MEDIA_STORAGE=r2` plus `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_BASE_URL`: persistent Cloudflare R2 storage for uploads. Run `node backend/scripts/syncUploadsToR2.js` to migrate existing `/uploads` files.
+Operational environment variables:
+- **Persistent media (Cloudflare R2 required in production):** set `MEDIA_STORAGE=r2` (default when `NODE_ENV=production`) plus `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_BASE_URL`. Every admin upload is stored in R2 and returns an absolute public URL that is saved in the database, so the asset appears across the whole website for all users and survives restarts/redeploys. Production startup fails fast if R2 variables are missing. Run `node backend/scripts/syncUploadsToR2.js` to copy existing local `/uploads` files into R2. Local disk storage (`MEDIA_STORAGE=local` or development/test default) is only for development and tests.
+- **Payments (optional until configured):** live Razorpay requires `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. When unset, checkout fails cleanly with HTTP 503 before reserving stock and the storefront shows "Payments temporarily unavailable".
+- **Notifications (optional until configured):** `NOTIFICATION_WEBHOOK_URL` enables external customer email/SMS and password-reset delivery. When unset, notifications stay in the in-app inbox and staff can reset passwords from **Admin → Users & Access**.
 - `node backend/scripts/backfillAgeGroups.js --dry-run` / `--apply` / `--revert`: derive or revert global age-group tags from verified variant age ranges.
 
 Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` on the backend only. The public key ID is returned by the checkout endpoint; **never expose the key secret or webhook secret to the frontend**. In the payment provider dashboard, configure the webhook URL `https://<your-api-host>/api/webhooks/razorpay` and subscribe to `payment.captured`, `payment.failed`, and relevant order events. Customer-facing checkout copy is ShishuVan-branded and does not mention the gateway name.
@@ -119,7 +120,7 @@ npm run check:prod
 npm run check:prod -- --url https://your-api.onrender.com
 ```
 
-The preflight fails on missing/placeholder or reused secrets (including all three Razorpay variables), insecure cookie config, non-HTTPS client URL, localhost Mongo URI in production, or the legacy Cashfree flag being enabled. Live mode also checks `/api/health/ready` and confirms homepage CMS content is seeded.
+The preflight fails on missing/placeholder or reused JWT secrets, insecure cookie config, non-HTTPS client URL, localhost Mongo URI in production, missing `MEDIA_STORAGE=r2`/R2 credentials, or the legacy Cashfree flag being enabled. It warns (without failing) when live payments or external notifications are not configured yet. Live mode (`--url`) also checks `/api/health/ready` and confirms homepage CMS content is seeded.
 
 ## Tests and checks
 

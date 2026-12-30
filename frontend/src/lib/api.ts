@@ -89,6 +89,46 @@ export async function uploadFiles<T = any>(path: string, files: File[], fieldNam
   return uploadFormData<T>(path, formData);
 }
 
+// XHR variant exposes real upload progress for admin quick-upload controls.
+export function uploadFilesWithProgress<T = any>(
+  path: string,
+  files: File[],
+  onProgress?: (percent: number) => void,
+  fieldName = 'files',
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    files.forEach(file => formData.append(fieldName, file));
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_URL}${path}`);
+    xhr.withCredentials = true;
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
+      };
+    }
+    xhr.onload = () => {
+      let data: any = {};
+      try { data = JSON.parse(xhr.responseText); } catch { /* non-JSON response */ }
+      if (xhr.status === 401 && shouldAttemptRefresh(path)) {
+        refreshSession().then(() => uploadFiles<T>(path, files, fieldName)).then(resolve, reject);
+        return;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
+        resolve(data as T);
+      } else {
+        const err: any = new Error(data?.message || 'Upload failed');
+        err.status = xhr.status;
+        err.data = data;
+        reject(err);
+      }
+    };
+    xhr.onerror = () => reject(new Error('Upload failed. Check your connection and try again.'));
+    xhr.send(formData);
+  });
+}
+
 export function formatINR(value: number) {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value || 0);
 }

@@ -12,7 +12,6 @@ type SectionKey = keyof HomeContent;
 const SECTIONS: { key: SectionKey; label: string }[] = [
   { key: 'hero', label: 'Hero' },
   { key: 'marquee', label: 'Marquee' },
-  { key: 'stages', label: 'Age stages' },
   { key: 'categories', label: 'Categories' },
   { key: 'highlights', label: 'Highlights' },
   { key: 'showcase', label: 'Showcase' },
@@ -69,7 +68,7 @@ function LinkField({ label, value, onChange, hint }: {
       <label className="label" htmlFor={id}>{label}</label>
       <input id={id} className="input" style={invalid ? { borderColor: '#dc2626' } : undefined}
         value={value || ''} onChange={e => onChange(e.target.value)}
-        placeholder="/shop, #growing or https://..." />
+        placeholder="/shop, #campaign or https://..." />
       {invalid ? <small style={{ color: '#dc2626' }}>Use a site-relative path, #anchor, or https:// URL.</small>
         : hint && <small className="subtle" style={{ display: 'block', marginTop: 4 }}>{hint}</small>}
     </div>
@@ -303,27 +302,6 @@ function AdminHomeEditor({ embedded = false }: { embedded?: boolean }) {
           create={() => 'New promise'}
           onChange={marquee => update('marquee', marquee)}
           render={(item, p) => <TextField label="Phrase" value={item} onChange={v => p(v as any)} />} />
-      );
-      case 'stages': return (
-        <div className="admin-stack">
-          <HeadingFields group={s.stages} change={p => patchSection('stages', p)} />
-          <TextField label="Description" multiline value={s.stages.description} onChange={description => patchSection('stages', { description })} />
-          <TextField label="CTA label" value={s.stages.ctaLabel} onChange={ctaLabel => patchSection('stages', { ctaLabel })} />
-          <LinkField label="CTA link" value={s.stages.ctaLink} onChange={ctaLink => patchSection('stages', { ctaLink })} />
-          <ArrayEditor items={s.stages.items} max={8} label="age stage"
-            create={() => ({ name: 'New stage', range: '0–3 months', sizes: '0–3M', ageParam: '0-3 months', quote: 'A new chapter…', text: 'Describe the edit.', img: '/images/ref/stage-0.webp', tint: '#FFF0F4' })}
-            onChange={items => patchSection('stages', { items })}
-            render={(it, p) => <div className="form-grid cols-2">
-              <TextField label="Name" value={it.name} onChange={name => p({ name })} />
-              <TextField label="Range" value={it.range} onChange={range => p({ range })} />
-              <TextField label="Sizes" value={it.sizes} onChange={sizes => p({ sizes })} />
-              <TextField label="Shop age filter value" value={it.ageParam} onChange={ageParam => p({ ageParam })} hint="Must match a catalog age variant label" />
-              <TextField label="Quote" value={it.quote} onChange={quote => p({ quote })} />
-              <TextField label="Background tint (hex)" value={it.tint} onChange={tint => p({ tint })} />
-              <div className="span-2"><TextField label="Description" multiline value={it.text} onChange={text => p({ text })} /></div>
-              <ImageField label="Stage image" value={it.img} onChange={img => p({ img })} onError={setErr} />
-            </div>} />
-        </div>
       );
       case 'categories': return (
         <div className="admin-stack">

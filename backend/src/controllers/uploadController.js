@@ -37,8 +37,9 @@ function cleanupAll(files) {
 }
 
 export function ensureUploadsDir() {
-  const dir = path.resolve(process.cwd(), 'uploads');
+  const dir = env.uploadsDir;
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK);
   return dir;
 }
 

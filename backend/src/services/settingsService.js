@@ -1,4 +1,5 @@
 import { Settings, DEFAULT_STORE_SETTINGS } from '../models/Settings.js';
+import { isCashfreeConfigured } from './cashfreeService.js';
 
 // Settings are read on many storefront requests. Cache for a short TTL so we
 // don't hit MongoDB on every cart render; admin writes invalidate immediately.
@@ -45,6 +46,7 @@ export async function updateStoreSettings(update) {
 // Public shape: everything the storefront needs, nothing administrative.
 export function toPublicSettings(settings) {
   return {
+    paymentsEnabled: isCashfreeConfigured(),
     giftWrap: {
       enabled: !!settings.giftWrap.enabled,
       price: settings.giftWrap.price,

@@ -45,22 +45,32 @@ const secureCookie = process.env.COOKIE_SECURE === 'true' || process.env.NODE_EN
 fail(secureCookie, 'COOKIE_SECURE=true is required so auth cookies only travel over HTTPS');
 fail(process.env.COOKIE_SAMESITE !== 'none' || secureCookie, 'COOKIE_SAMESITE=none requires secure cookies');
 
-// Razorpay credentials are required for server-side order creation, signature
-// verification and webhook verification. Never expose the secrets to the client.
-for (const key of ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET']) {
-  fail(Boolean(process.env[key]), `Missing required environment variable: ${key}`);
-  fail(!isPlaceholder(process.env[key]), `${key} uses a default/placeholder value`);
+// Media must be in Cloudflare R2 in production so uploads are shared
+// globally across all users and survive restarts/redeploys.
+const mediaStorage = process.env.MEDIA_STORAGE || 'r2';
+fail(mediaStorage === 'r2', 'MEDIA_STORAGE=r2 is required so uploaded media is shared for all users in production');
+for (const key of ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET_NAME', 'R2_PUBLIC_BASE_URL']) {
+  fail(Boolean(process.env[key]) && !isPlaceholder(process.env[key]), `Missing or placeholder R2 variable: ${key}`);
 }
-fail(
-  process.env.RAZORPAY_KEY_ID !== process.env.RAZORPAY_KEY_SECRET
-  && process.env.RAZORPAY_KEY_SECRET !== process.env.RAZORPAY_WEBHOOK_SECRET,
-  'Razorpay secrets must be distinct',
-);
-fail(
-  (process.env.RAZORPAY_KEY_SECRET || '').length >= 20 && (process.env.RAZORPAY_WEBHOOK_SECRET || '').length >= 12,
-  'Razorpay secrets are too short',
-);
-fail(process.env.CASHFREE_ENABLED !== 'true', 'Legacy Cashfree flag must not be enabled');
+fail((process.env.R2_PUBLIC_BASE_URL || '').startsWith('https://'), 'R2_PUBLIC_BASE_URL must be an HTTPS URL');
+
+// Cashfree Hosted Web Checkout requires app credentials and a webhook secret.
+// Without them checkout fails cleanly with 503.
+const paymentKeys = ['CASHFREE_CLIENT_ID', 'CASHFREE_CLIENT_SECRET', 'CASHFREE_WEBHOOK_SECRET'];
+if (paymentKeys.every(k => Boolean(process.env[k]) && !isPlaceholder(process.env[k]))) {
+  fail(
+    process.env.CASHFREE_CLIENT_ID !== process.env.CASHFREE_CLIENT_SECRET
+    && process.env.CASHFREE_CLIENT_SECRET !== process.env.CASHFREE_WEBHOOK_SECRET,
+    'Cashfree credentials and webhook secret must be distinct',
+  );
+  fail((process.env.CASHFREE_CLIENT_SECRET || '').length >= 20, 'CASHFREE_CLIENT_SECRET is too short');
+  fail(['sandbox', 'production'].includes(process.env.CASHFREE_ENV || (process.env.NODE_ENV === 'production' ? 'production' : 'sandbox')),
+    'CASHFREE_ENV must be "sandbox" or "production"');
+} else {
+  warn(false, 'Live payments are not configured; checkout will return 503 until Cashfree credentials are set');
+}
+warn(!process.env.NOTIFICATION_WEBHOOK_URL, 'External customer notifications are not configured; using in-app inbox and admin-assisted password recovery');
+warn(!process.env.RAZORPAY_KEY_ID, 'Legacy Razorpay credentials are configured; new orders use Cashfree, and Razorpay is used only for historical refunds');
 
 warn(process.env.NODE_ENV === 'production', 'NODE_ENV is not "production"');
 warn(

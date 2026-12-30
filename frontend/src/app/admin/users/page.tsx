@@ -70,6 +70,15 @@ export default function AdminUsersPage() {
                 <td><StatusBadge value={u.isActive ? 'active' : 'inactive'} /></td>
                 <td><div className="inline-actions">
                   <button type="button" onClick={() => update(u, { isActive: !u.isActive })}>{u.isActive ? 'Deactivate' : 'Activate'}</button>
+                  <button type="button" onClick={async () => {
+                    const pw = prompt(`Set a new temporary password for ${u.email} (at least 8 characters). Active sessions will be revoked.`);
+                    if (!pw) return;
+                    setErr(''); setMsg('');
+                    try {
+                      const res = await api(`/admin/users/${u._id}/reset-password`, { method: 'POST', json: { newPassword: pw } });
+                      setMsg(res.message || 'Password reset.');
+                    } catch (error: any) { setErr(error.message); }
+                  }}>Reset password</button>
                 </div></td>
               </tr>
             ))}</tbody>

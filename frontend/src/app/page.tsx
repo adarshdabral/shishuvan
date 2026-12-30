@@ -65,7 +65,6 @@ function Heading({ group }: { group: HeadingGroup }) {
 export default function HomePage() {
   const { home, carousel, featured, testimonials: cmsTestimonials, faqs: cmsFaqs } = useSiteContent();
   const router = useRouter();
-  const [stage, setStage] = useState(0);
   const [products, setProducts] = useState<any[]>([]);
   const [catalogCategories, setCatalogCategories] = useState<any[]>([]);
   const [toast, setToast] = useState('');
@@ -96,7 +95,6 @@ export default function HomePage() {
   const featuredList = featured.length
     ? featured.map(f => f.product || f)
     : (products.length ? products.slice(0, 4) : FALLBACK_PRODUCTS);
-  const stages = home.stages.items.length ? home.stages.items : DEFAULT_HOME_CONTENT.stages.items;
   const baseCategories = home.categories.items.length ? home.categories.items : DEFAULT_HOME_CONTENT.categories.items;
   // Homepage tiles follow the admin-controlled global category display order and hide inactive categories.
   const categories = catalogCategories.length
@@ -110,7 +108,6 @@ export default function HomePage() {
         })
     : baseCategories;
   const values = home.values.items.length ? home.values.items : DEFAULT_HOME_CONTENT.values.items;
-  const currentStage = stages[Math.min(stage, stages.length - 1)];
   const words = home.marquee.length ? home.marquee : DEFAULT_HOME_CONTENT.marquee;
   const whatsapp = whatsappChatUrl(home.siteLinks.whatsappUrl);
   const scrollHighlights = (dir: number) => highlightsRef.current?.scrollBy({ left: dir * 340, behavior: 'smooth' });
@@ -133,7 +130,7 @@ export default function HomePage() {
                 </a>
               )}
               {hero.secondaryCta.label && (
-                <a href={safeHref(hero.secondaryCta.link, '#growing')} className="btn btn-outline btn-lg">
+                <a href={safeHref(hero.secondaryCta.link, '#campaign')} className="btn btn-outline btn-lg">
                   {hero.secondaryCta.label} <Icon name="chevron" size={17} />
                 </a>
               )}
@@ -156,47 +153,6 @@ export default function HomePage() {
           {[...words, ...words].map((w, i) => <span key={i}>✦ &nbsp;{w}</span>)}
         </div>
       </div>
-
-      {/* GROWING UP — interactive age selector */}
-      <section className="section-block" id="growing" style={{ background: currentStage.tint, transition: 'background .5s ease' }}>
-        <div className="wrap">
-          <div className="section-head reveal">
-            <div><Heading group={home.stages} />{home.stages.description && <p>{home.stages.description}</p>}</div>
-            {home.stages.ctaLabel && (
-              <a href={safeHref(home.stages.ctaLink)} onClick={gateLink(safeHref(home.stages.ctaLink))} className="btn btn-outline btn-sm">
-                {home.stages.ctaLabel} <Icon name="arrow" size={15} />
-              </a>
-            )}
-          </div>
-
-          <div className="stages-tabs reveal" role="tablist" aria-label="Choose an age stage">
-            {stages.map((s, i) => (
-              <button key={s.name} role="tab" aria-selected={stage === i} className={`stage-tab ${stage === i ? 'active' : ''}`} onClick={() => setStage(i)}>
-                <strong>{s.name}</strong><span>{s.range}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="stage-showcase reveal">
-            <div className="stage-visual">
-              {stages.map((s, i) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={i} src={safeImage(s.img)} alt={`${s.name} clothing edit`} className={stage === i ? 'on' : ''} loading="lazy" />
-              ))}
-              <span className="stage-visual-tag"><Icon name="sparkle" size={15} /> {currentStage.name} · {currentStage.range}</span>
-            </div>
-            <div className="stage-detail">
-              <span className="badge badge-brand">Sizes {currentStage.sizes}</span>
-              <p className="stage-quote editorial">“{currentStage.quote}”</p>
-              <h3>{currentStage.name} edits</h3>
-              <p className="muted">{currentStage.text}</p>
-              <a href={`/shop?ageGroup=${encodeURIComponent(currentStage.ageParam)}`}
-                onClick={gateLink(`/shop?ageGroup=${encodeURIComponent(currentStage.ageParam)}`)}
-                className="btn btn-dark">Shop {currentStage.name} <Icon name="arrow" size={17} /></a>
-            </div>
-          </div>
-        </div>
-      </section>
 
       {/* CATEGORIES — bento */}
       <section className="section-block">
@@ -409,23 +365,6 @@ export default function HomePage() {
         .hero-trust strong { font-size: 1.05rem; font-weight: 700; }
         .hero-trust span { font-size: .78rem; color: var(--ink2); }
         .section-block { padding: clamp(48px, 6vw, 78px) 0; }
-        .stages-tabs { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 24px; scrollbar-width: thin; }
-        .stage-tab { flex: 1 0 auto; min-width: 140px; text-align: left; background: rgb(255 255 255 / .72); border: 1px solid var(--line); border-radius: 18px; padding: 14px 18px; min-height: 70px; display: flex; flex-direction: column; gap: 2px; transition: all .25s; }
-        .stage-tab strong { font-size: .98rem; font-weight: 700; color: var(--ink); }
-        .stage-tab span { font-size: .78rem; color: var(--ink2); }
-        .stage-tab:hover { border-color: rgb(var(--brand-300)); }
-        .stage-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; box-shadow: 0 12px 26px rgb(41 35 59 / .18); }
-        .stage-tab.active strong { color: #fff; } .stage-tab.active span { color: rgb(var(--brand-200)); }
-        .stage-showcase { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: clamp(24px, 4vw, 42px); align-items: center; }
-        .stage-visual { border-radius: 30px; overflow: hidden; aspect-ratio: 4 / 4.4; position: relative; background: #fff; box-shadow: 0 22px 50px rgb(41 35 59 / .13); }
-        .stage-visual img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .5s ease; }
-        .stage-visual img.on { opacity: 1; }
-        .stage-visual-tag { position: absolute; left: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 7px; padding: 9px 15px; border-radius: 99px; background: rgb(255 255 255 / .94); font-size: .8rem; font-weight: 700; color: var(--ink); }
-        .stage-detail { padding: 8px 0; }
-        .stage-quote { font-size: clamp(1.8rem, 3.4vw, 2.7rem); line-height: 1.15; margin: 18px 0 10px; color: rgb(var(--brand-700)); }
-        .stage-detail h3 { font-size: clamp(1.6rem, 2.8vw, 2.2rem); margin-bottom: 12px; }
-        .stage-detail p.muted { max-width: 48ch; line-height: 1.7; }
-        .stage-detail .btn { margin-top: 24px; }
         .bento-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 230px; gap: 18px; }
         .bento-tile { position: relative; border-radius: 26px; overflow: hidden; padding: 24px; display: flex; align-items: flex-end; transition: transform .3s, box-shadow .3s; }
         .bento-tile:hover { transform: translateY(-4px); box-shadow: 0 20px 40px rgb(76 29 149 / .14); }

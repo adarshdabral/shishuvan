@@ -1,6 +1,8 @@
 import { createReadStream } from 'fs';
 import { promises as fs } from 'fs';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import path from 'path';
+import { randomBytes } from 'crypto';
+import { PutObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { env } from '../config/env.js';
 
 const r2Client = env.mediaStorage === 'r2'
@@ -22,11 +24,40 @@ const configuredStorage = env.mediaStorage === 'r2'
     bucket: env.r2BucketName,
     publicBaseUrl: env.r2PublicBaseUrl,
   }
-  : { mode: 'local' };
+  : { mode: 'local', dir: env.uploadsDir };
 
 function publicUrl(baseUrl, key) {
   const encodedKey = key.split('/').map(encodeURIComponent).join('/');
   return `${baseUrl.replace(/\/+$/, '')}/${encodedKey}`;
+}
+
+export async function ensureMediaDir(dir = env.uploadsDir) {
+  await fs.mkdir(dir, { recursive: true });
+  await fs.access(dir, fs.constants.W_OK | fs.constants.R_OK);
+  return dir;
+}
+
+/** Durable local write: temp file + fsync + atomic rename so a restart or
+ *  crash can never leave a partially written public asset. */
+async function putMediaLocal(file, dir) {
+  await ensureMediaDir(dir);
+  const safeName = /^[A-Za-z0-9._-]+$/.test(file.filename)
+    ? file.filename
+    : `${Date.now()}-${randomBytes(8).toString('hex')}.bin`;
+  const finalPath = path.join(dir, safeName);
+  const tempPath = path.join(dir, `.${safeName}.${randomBytes(6).toString('hex')}.tmp`);
+  const handle = await fs.open(tempPath, 'wx', 0o644);
+  try {
+    await handle.writeFile(await fs.readFile(file.path));
+    await handle.sync();
+    await handle.close();
+    await fs.rename(tempPath, finalPath);
+  } catch (error) {
+    await handle.close().catch(() => {});
+    await fs.unlink(tempPath).catch(() => {});
+    throw error;
+  }
+  return `/uploads/${encodeURIComponent(safeName)}`;
 }
 
 async function putMediaObject(file, key, storage) {
@@ -46,7 +77,7 @@ async function putMediaObject(file, key, storage) {
 }
 
 export async function uploadMediaFile(file, storage = configuredStorage) {
-  if (storage.mode === 'local') return `/uploads/${encodeURIComponent(file.filename)}`;
+  if (storage.mode === 'local') return putMediaLocal(file, storage.dir || env.uploadsDir);
   const url = await putMediaObject(file, `uploads/${file.filename}`, storage);
   try {
     await fs.unlink(file.path);
@@ -58,4 +89,44 @@ export async function uploadMediaFile(file, storage = configuredStorage) {
 
 export async function copyMediaFileToR2(file, storage = configuredStorage) {
   return putMediaObject(file, `uploads/${file.filename}`, storage);
+}
+
+// Build an explicit R2 storage target from env regardless of the active
+// MEDIA_STORAGE mode (used by the local -> R2 migration script).
+export function createR2StorageFromEnv() {
+  const missing = [
+    ['R2_ACCOUNT_ID', env.r2AccountId],
+    ['R2_ACCESS_KEY_ID', env.r2AccessKeyId],
+    ['R2_SECRET_ACCESS_KEY', env.r2SecretAccessKey],
+    ['R2_BUCKET_NAME', env.r2BucketName],
+    ['R2_PUBLIC_BASE_URL', env.r2PublicBaseUrl],
+  ].filter(([, value]) => !value).map(([key]) => key);
+  if (missing.length) return { missing, storage: null };
+  return {
+    missing: [],
+    storage: {
+      mode: 'r2',
+      client: new S3Client({
+        region: 'auto',
+        endpoint: `https://${env.r2AccountId}.r2.cloudflarestorage.com`,
+        forcePathStyle: true,
+        credentials: {
+          accessKeyId: env.r2AccessKeyId,
+          secretAccessKey: env.r2SecretAccessKey,
+        },
+      }),
+      bucket: env.r2BucketName,
+      publicBaseUrl: env.r2PublicBaseUrl,
+    },
+  };
+}
+
+export async function mediaObjectExists(filename, storage = configuredStorage) {
+  if (storage.mode !== 'r2' || !storage.client || !storage.bucket) return false;
+  try {
+    await storage.client.send(new HeadObjectCommand({ Bucket: storage.bucket, Key: `uploads/${filename}` }));
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -21,14 +21,15 @@ import { env } from '../config/env.js';
 import {
   createProviderOrder,
   fetchProviderPayment,
-  getPublicKeyId,
-  isRazorpayConfigured,
-  isRazorpayTestMode,
+  getCashfreeEnvironment,
+  isCashfreeConfigured,
+  isCashfreeTestMode,
   paymentMatchesOrder,
+  roundRupees,
   rupeesToPaise,
-  verifyPaymentSignature,
+  verifySimulatedSignature,
   verifyWebhookSignature,
-} from '../services/razorpayService.js';
+} from '../services/cashfreeService.js';
 
 function makeOrderNumber() {
   const d = new Date();
@@ -55,28 +56,56 @@ const addressSchema = z.object({
 
 function buildPaymentIntent(order, payment) {
   return {
-    provider: 'razorpay',
-    keyId: getPublicKeyId(), // Public key ID only; secret keys never leave the server.
+    provider: 'cashfree',
+    environment: getCashfreeEnvironment(), // 'sandbox' or 'production'; no secret keys leave the server.
     orderId: payment?.providerOrderId || '',
+    paymentSessionId: payment?.rawResponse?.paymentSessionId || '',
     amount: rupeesToPaise(order.grandTotal),
     currency: order.currency || 'INR',
     status: payment?.status || 'pending',
-    testMode: isRazorpayTestMode(),
+    testMode: isCashfreeTestMode(),
     message: 'Complete your payment to confirm your order.',
   };
 }
 
-/** Creates the provider order + payment record after the DB order is committed.
+function cashfreeCustomerDetails(order) {
+  const address = order.shippingAddress || {};
+  const phone = String(address.phone || '').replace(/\D/g, '').slice(-10) || '9999999999';
+  return {
+    customer_id: String(order.user || 'guest').slice(0, 45),
+    customer_name: String(address.fullName || 'ShishuVan Customer').slice(0, 100),
+    customer_email: address.email || 'customer@shishuvanstore.com',
+    customer_phone: phone,
+  };
+}
+
+function cashfreeReturnUrl() {
+  if (env.cashfreeReturnUrl) return env.cashfreeReturnUrl;
+  const clientOrigin = env.clientUrls?.[0] || env.clientUrl;
+  // Cashfree substitutes {order_id} with the provider order ID on redirect.
+  return `${clientOrigin.replace(/\/+$/, '')}/checkout?order_id={order_id}`;
+}
+
+function cashfreeNotifyUrl() {
+  // When unset, Cashfree uses the webhook URL configured in the Merchant Dashboard.
+  return env.cashfreeNotifyUrl || '';
+}
+
+/** Creates the Cashfree order + payment record after the DB order is committed.
  *  External network calls never run inside a MongoDB transaction. */
 async function createPaymentForOrder(order, userId) {
   const providerOrder = await createProviderOrder({
     amountInr: order.grandTotal,
     currency: order.currency || 'INR',
-    receipt: order.orderNumber,
-    notes: { orderId: String(order._id), orderNumber: order.orderNumber },
+    customerDetails: cashfreeCustomerDetails(order),
+    returnUrl: cashfreeReturnUrl(),
+    notifyUrl: cashfreeNotifyUrl(),
+    orderNote: order.orderNumber,
   });
   const rawResponse = {
     providerOrderId: providerOrder.id,
+    cfOrderId: providerOrder.cfOrderId,
+    paymentSessionId: providerOrder.paymentSessionId,
     amount: providerOrder.amount,
     currency: providerOrder.currency,
     simulated: Boolean(providerOrder.simulated),
@@ -98,7 +127,7 @@ async function createPaymentForOrder(order, userId) {
   ) || await Payment.create({
     order: order._id,
     user: userId,
-    provider: 'razorpay',
+    provider: 'cashfree',
     providerOrderId: providerOrder.id,
     amount: order.grandTotal,
     currency: order.currency || 'INR',
@@ -253,7 +282,7 @@ async function failOrderPayment(order, payment, reason, actorId) {
 }
 
 function ensurePaymentConfigured() {
-  if (!isRazorpayConfigured()) {
+  if (!isCashfreeConfigured()) {
     throw new HttpError(503, 'Online payment is temporarily unavailable. Please try again later.');
   }
 }
@@ -401,8 +430,8 @@ export async function checkout(req, res) {
       fulfillmentStatus: 'pending_payment',
       inventoryStatus: 'reserved',
       statusHistory: [{ status: 'pending_payment', note: 'Order placed. Awaiting payment confirmation.', actor: req.user._id, at: new Date() }],
-      paymentMethod: 'razorpay',
-      paymentProvider: 'razorpay',
+      paymentMethod: 'cashfree',
+      paymentProvider: 'cashfree',
       idempotencyKey: body.idempotencyKey || null,
       paymentNote: 'Awaiting payment confirmation',
       placedAt: new Date(),
@@ -412,7 +441,7 @@ export async function checkout(req, res) {
     await Payment.create([{
       order: order._id,
       user: req.user._id,
-      provider: 'razorpay',
+      provider: 'cashfree',
       amount: grandTotal,
       currency: 'INR',
       status: 'pending',
@@ -492,7 +521,7 @@ export async function verifyPayment(req, res) {
   const { orderId, paymentId, signature } = z.object({
     orderId: z.string().min(1),
     paymentId: z.string().min(1),
-    signature: z.string().min(1),
+    signature: z.string().optional().default(''),
   }).parse(req.body);
 
   const order = mongoose.isValidObjectId(orderId)
@@ -509,7 +538,10 @@ export async function verifyPayment(req, res) {
     throw new HttpError(409, 'This order is no longer awaiting payment.');
   }
 
-  if (!verifyPaymentSignature({ orderId: payment.providerOrderId, paymentId, signature })) {
+  // In live mode the Cashfree API is authoritative: no client-supplied status
+  // or signature can confirm a payment. In test mode a deterministic,
+  // order-bound callback token stands in for the gateway HMAC.
+  if (isCashfreeTestMode() && !verifySimulatedSignature({ orderId: payment.providerOrderId, paymentId, signature })) {
     throw new HttpError(400, 'Payment signature verification failed.');
   }
 
@@ -590,48 +622,52 @@ export async function retryPayment(req, res) {
   res.json({ success: true, order: freshOrder, payment: buildPaymentIntent(freshOrder, newPayment) });
 }
 
-/** Signature-verified webhook. Mounted on an unauthenticated router with raw body parsing. */
-export async function razorpayWebhook(req, res) {
+/** Signature-verified Cashfree webhook. Mounted on an unauthenticated router with raw body parsing. */
+export async function cashfreeWebhook(req, res) {
   const rawBody = req.rawBody || (req.body ? JSON.stringify(req.body) : '');
-  const signature = req.get('x-razorpay-signature') || '';
-  if (!verifyWebhookSignature(rawBody, signature)) {
+  const signature = req.get('x-webhook-signature') || '';
+  const timestamp = req.get('x-webhook-timestamp') || '';
+  if (!verifyWebhookSignature(rawBody, signature, timestamp)) {
     throw new HttpError(401, 'Invalid webhook signature');
   }
 
   let payload;
   try { payload = JSON.parse(rawBody); } catch { throw new HttpError(400, 'Invalid webhook payload'); }
 
-  const eventName = payload?.event;
-  const entity = payload?.payload?.payment?.entity;
-  if (['payment.captured', 'payment.failed'].includes(eventName) && entity?.order_id) {
-    const payment = await Payment.findOne({ providerOrderId: entity.order_id }).sort({ _id: -1 });
-    if (payment) {
-      const order = await Order.findById(payment.order);
-      if (order) {
-        if (eventName === 'payment.captured') {
-          const matches = paymentMatchesOrder(entity, {
-            orderId: payment.providerOrderId,
-            amountPaise: rupeesToPaise(order.grandTotal),
-            currency: order.currency || 'INR',
-          });
-          if (!matches) {
-            await Notification.create({
-              type: 'payment_review',
-              title: `Payment review needed for ${order.orderNumber}`,
-              message: 'A payment notification did not match the order amount or currency. Please reconcile manually.',
-              link: `/admin/orders/${order._id}`,
-              meta: { orderId: order._id, orderNumber: order.orderNumber },
-            });
-            return res.json({ received: true, ignored: 'amount_mismatch' });
-          }
-          if (order.paymentStatus === 'pending') {
-            await confirmOrderPayment(order, payment, { paymentId: entity.id, rawResponse: entity }, null);
-          }
-        } else if (order.paymentStatus === 'pending') {
-          await failOrderPayment(order, payment, 'Payment could not be completed.', null);
-        }
-      }
+  const eventName = payload?.type;
+  const providerOrderId = payload?.data?.order?.order_id;
+  if (!['PAYMENT_SUCCESS_WEBHOOK', 'PAYMENT_FAILED_WEBHOOK', 'PAYMENT_USER_DROPPED_WEBHOOK'].includes(eventName)
+    || !providerOrderId) {
+    return res.json({ received: true, ignored: 'event_type' });
+  }
+
+  const payment = await Payment.findOne({ providerOrderId }).sort({ _id: -1 });
+  const order = payment ? await Order.findById(payment.order) : null;
+  if (!order) return res.json({ received: true, ignored: 'unknown_order' });
+
+  if (eventName === 'PAYMENT_SUCCESS_WEBHOOK') {
+    const orderAmount = payload.data.order.order_amount;
+    const currency = payload.data.order.order_currency || payload.data.payment?.payment_currency;
+    const matches = Number(orderAmount) === roundRupees(order.grandTotal)
+      && String(currency || 'INR').toUpperCase() === (order.currency || 'INR').toUpperCase()
+      && String(payload.data.payment?.payment_status || 'SUCCESS').toUpperCase() === 'SUCCESS';
+    if (!matches) {
+      await Notification.create({
+        type: 'payment_review',
+        title: `Payment review needed for ${order.orderNumber}`,
+        message: 'A payment notification did not match the order amount or currency. Please reconcile manually.',
+        link: `/admin/orders/${order._id}`,
+        meta: { orderId: order._id, orderNumber: order.orderNumber },
+      });
+      return res.json({ received: true, ignored: 'amount_mismatch' });
     }
+    const cfPaymentId = String(payload.data.payment?.cf_payment_id || '');
+    if (!cfPaymentId) return res.json({ received: true, ignored: 'missing_payment_id' });
+    if (order.paymentStatus === 'pending') {
+      await confirmOrderPayment(order, payment, { paymentId: cfPaymentId, rawResponse: payload.data }, null);
+    }
+  } else if (order.paymentStatus === 'pending') {
+    await failOrderPayment(order, payment, 'Payment could not be completed.', null);
   }
 
   res.json({ received: true });
@@ -699,7 +735,11 @@ export async function requestOrderReturn(req, res) {
 }
 
 export async function getMyOrderById(req, res) {
-  const order = await Order.findOne({ _id: req.params.id, user: req.user._id });
+  // Cashfree's return_url carries the provider order ID; also accept our own order ID.
+  const isOwnId = mongoose.isValidObjectId(req.params.id);
+  const order = isOwnId
+    ? await Order.findOne({ _id: req.params.id, user: req.user._id })
+    : await Order.findOne({ 'paymentProvider': 'cashfree', 'providerOrderId': req.params.id, user: req.user._id });
   if (!order) throw new HttpError(404, 'Order not found');
   const { Refund } = await import('../models/Refund.js');
   const [payment, reviews, refunds] = await Promise.all([

@@ -11,7 +11,7 @@ import { InventoryMovement } from '../models/InventoryMovement.js';
 import { ActivityLog } from '../models/ActivityLog.js';
 import { Notification } from '../models/Notification.js';
 import { Review } from '../models/Review.js';
-import { AGE_GROUP_LABELS, deriveAgeGroupsFromVariants } from '../lib/ageGroups.js';
+import { AGE_GROUP_LABELS, ALL_AGES_LABEL, deriveAgeGroupsFromVariants, normalizeAgeGroupSelection } from '../lib/ageGroups.js';
 import { recomputeProductRating } from '../services/reviewService.js';
 import { HttpError } from '../utils/httpError.js';
 import { withOptionalTransaction } from '../utils/withOptionalTransaction.js';
@@ -123,8 +123,13 @@ export async function listProducts(req, res) {
   if (category && mongoose.isValidObjectId(category)) filter.category = category;
   if (ageGroup === '__untagged__') filter.ageGroups = { $size: 0 };
   else if (ageGroup) {
-    const requested = String(ageGroup).split(',').map(s => s.trim()).filter(s => AGE_GROUP_LABELS.includes(s));
-    filter.ageGroups = requested.length ? { $in: requested } : [];
+    const requested = normalizeAgeGroupSelection(
+      String(ageGroup).split(',').map(s => s.trim()).filter(s => AGE_GROUP_LABELS.includes(s))
+    );
+    // Universal "All Ages" products appear under every age filter.
+    filter.ageGroups = requested.length === 1 && requested[0] === ALL_AGES_LABEL
+      ? ALL_AGES_LABEL
+      : { $in: [...requested, ALL_AGES_LABEL] };
   }
   if (status === 'active') { filter.isActive = true; filter.isArchived = { $ne: true }; }
   else if (status === 'inactive') { filter.isActive = false; filter.isArchived = { $ne: true }; }
@@ -242,7 +247,7 @@ export async function createProduct(req, res) {
   const data = {
     ...rawData,
     specifications: normalizeSpecifications(rawData.specifications),
-    ageGroups: [...new Set(rawData.ageGroups)],
+    ageGroups: normalizeAgeGroupSelection(rawData.ageGroups),
     ageGroupSource: rawData.ageGroups.length ? 'manual' : null,
   };
   const cat = await Category.findById(data.category);
@@ -289,7 +294,7 @@ export async function updateProduct(req, res) {
     ...rawData,
     ...(rawData.specifications !== undefined ? { specifications: normalizeSpecifications(rawData.specifications) } : {}),
     ...(rawData.ageGroups !== undefined ? {
-      ageGroups: [...new Set(rawData.ageGroups)],
+      ageGroups: normalizeAgeGroupSelection(rawData.ageGroups),
       ageGroupSource: rawData.ageGroups.length ? 'manual' : null,
     } : {}),
   };
@@ -368,7 +373,7 @@ export async function bulkUpdateProducts(req, res) {
   const uniqueIds = [...new Set(ids)];
   const patch = {};
   if (action === 'set_age_groups') {
-    patch.ageGroups = [...new Set(ageGroups)];
+    patch.ageGroups = normalizeAgeGroupSelection(ageGroups);
     patch.ageGroupSource = patch.ageGroups.length ? 'manual' : null;
   } else if (action === 'activate') { patch.isActive = true; patch.isArchived = false; }
   else if (action === 'deactivate') { patch.isActive = false; }

@@ -40,8 +40,13 @@ app.use(express.json({
 }));
 app.use(cookieParser());
 
-const uploadsDir = path.resolve(process.cwd(), 'uploads');
-if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+const uploadsDir = env.uploadsDir;
+// R2 mode stores media remotely; the local directory is only an optional
+// legacy-compatibility cache. Local mode requires a writable directory.
+if (env.mediaStorage === 'local') {
+  if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+  fs.accessSync(uploadsDir, fs.constants.R_OK | fs.constants.W_OK);
+}
 app.use('/uploads', (req, res, next) => {
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   res.setHeader('X-Content-Type-Options', 'nosniff');

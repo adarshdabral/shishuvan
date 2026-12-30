@@ -26,11 +26,17 @@ const parseOrigins = (...values) => {
   return [...new Set(origins)];
 };
 
+import path from 'path';
+
 const nodeEnv = process.env.NODE_ENV || 'development';
+// Production uses Cloudflare R2 so every uploaded asset is globally available
+// to all visitors and survives restarts/redeploys. Local disk storage is kept
+// for development and tests only.
 const mediaStorage = process.env.MEDIA_STORAGE || (nodeEnv === 'production' ? 'r2' : 'local');
 if (!['local', 'r2'].includes(mediaStorage)) {
   throw new Error('MEDIA_STORAGE must be either "local" or "r2"');
 }
+const uploadsDir = path.resolve(process.env.MEDIA_UPLOADS_DIR || process.env.UPLOADS_DIR || path.join(process.cwd(), 'uploads'));
 const r2AccountId = process.env.R2_ACCOUNT_ID || '';
 const r2AccessKeyId = process.env.R2_ACCESS_KEY_ID || '';
 const r2SecretAccessKey = process.env.R2_SECRET_ACCESS_KEY || '';
@@ -64,6 +70,7 @@ const clientUrls = parseOrigins(
 export const env = {
   nodeEnv,
   mediaStorage,
+  uploadsDir,
   r2AccountId,
   r2AccessKeyId,
   r2SecretAccessKey,
@@ -86,6 +93,14 @@ export const env = {
   customerSeedUsername: process.env.CUSTOMER_SEED_USERNAME || 'customer',
   customerSeedEmail: process.env.CUSTOMER_SEED_EMAIL || 'customer@shishuvanstore.com',
   customerSeedPassword: process.env.CUSTOMER_SEED_PASSWORD || 'Customer@12345',
+  // Cashfree Hosted Web Checkout (new orders). Legacy Razorpay keys are kept
+  // only for historical order/payment records and admin-assisted refunds.
+  cashfreeClientId: process.env.CASHFREE_CLIENT_ID || '',
+  cashfreeClientSecret: process.env.CASHFREE_CLIENT_SECRET || '',
+  cashfreeWebhookSecret: process.env.CASHFREE_WEBHOOK_SECRET || '',
+  cashfreeEnv: process.env.CASHFREE_ENV || (nodeEnv === 'production' ? 'production' : 'sandbox'),
+  cashfreeReturnUrl: process.env.CASHFREE_RETURN_URL || '',
+  cashfreeNotifyUrl: process.env.CASHFREE_NOTIFY_URL || '',
   razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
   razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',

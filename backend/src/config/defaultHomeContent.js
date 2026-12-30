@@ -11,7 +11,7 @@ export const DEFAULT_HOME_CONTENT = {
     titleAccent: 'Big love.',
     subtitle: 'Thoughtfully made babycare and kidswear for every tiny chapter — soft on delicate skin, joyful to wear, and priced for the exact age you need.',
     primaryCta: { label: 'Shop the collection', link: '/shop' },
-    secondaryCta: { label: 'Explore by age', link: '#growing' },
+    secondaryCta: { label: 'Our story', link: '#campaign' },
     trust: [
       { value: '0–16 yrs', label: 'Age-specific fits' },
       { value: 'GOTS cotton', label: 'Kind to skin' },
@@ -134,7 +134,7 @@ export const DEFAULT_HOME_CONTENT = {
     imageAlt: 'Softly styled children’s clothing, made to be loved and handed down',
     note: 'for every little chapter',
     primaryCta: { label: 'Shop the collection', link: '/shop' },
-    secondaryCta: { label: 'Find their age', link: '#growing' },
+    secondaryCta: { label: 'Our story', link: '#campaign' },
   },
   newsletter: {
     eyebrow: 'Letters from the Van',

@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import multer from 'multer';
 import path from 'path';
-import fs from 'fs';
+import os from 'os';
 import { randomBytes } from 'crypto';
 import { Category } from '../models/Category.js';
-import { AGE_GROUPS } from '../lib/ageGroups.js';
+import { AGE_GROUPS, AGE_GROUP_LABELS, ALL_AGES_LABEL } from '../lib/ageGroups.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { dashboard } from '../controllers/adminController.js';
@@ -21,7 +21,9 @@ import {
 import { uploadImage, uploadImages } from '../controllers/uploadController.js';
 import { getMediaHealth } from '../controllers/adminMediaController.js';
 import { listNewsletterSubscribers } from '../controllers/newsletterController.js';
-import { listUsers, createUser, updateUser } from '../controllers/adminUsersController.js';
+import { listUsers, createUser, updateUser, resetUserPassword } from '../controllers/adminUsersController.js';
+import { env } from '../config/env.js';
+import { ensureMediaDir } from '../services/mediaStorage.js';
 import {
   listOrders, getOrder, updateOrderStatus, updatePaymentStatus, getAllowedTransitions, createOrderRefund,
   listCustomers, getCustomer,
@@ -35,8 +37,11 @@ import {
 
 const router = Router();
 
-const uploadsDir = path.resolve(process.cwd(), 'uploads');
-if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+// In R2 mode multer only needs a temporary staging directory; the file is
+// streamed to R2 and removed immediately, keeping production independent of
+// local disk. Local mode stages directly in the persistent uploads directory.
+const uploadTempDir = env.mediaStorage === 'r2' ? path.join(os.tmpdir(), 'shishuvan-upload-tmp') : env.uploadsDir;
+await ensureMediaDir(uploadTempDir);
 
 // Derive the extension from the validated MIME type, never from user input.
 // Otherwise an attacker could upload e.g. HTML disguised as an image and have
@@ -49,7 +54,7 @@ const EXT_BY_MIME = {
   'image/avif': '.avif',
 };
 const diskStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadsDir),
+  destination: (_req, _file, cb) => cb(null, uploadTempDir),
   filename: (_req, file, cb) => {
     const ext = EXT_BY_MIME[file.mimetype];
     const name = `${Date.now()}-${randomBytes(8).toString('hex')}${ext}`;
@@ -83,7 +88,12 @@ router.get('/dashboard', asyncHandler(dashboard));
 
 // Categories
 router.get('/categories', asyncHandler(listCategories));
-router.get('/age-groups', (_req, res) => res.json({ success: true, ageGroups: AGE_GROUPS }));
+router.get('/age-groups', (_req, res) => res.json({
+  success: true,
+  ageGroups: AGE_GROUPS,
+  allAgesLabel: ALL_AGES_LABEL,
+  selectableAgeGroups: AGE_GROUP_LABELS,
+}));
 router.post('/categories/reorder', asyncHandler(reorderCategories));
 router.post('/categories', asyncHandler(createCategory));
 router.put('/categories/:id', asyncHandler(updateCategory));
@@ -168,6 +178,7 @@ router.put('/settings', asyncHandler(updateSettings));
 router.get('/users', asyncHandler(listUsers));
 router.post('/users', asyncHandler(createUser));
 router.put('/users/:id', asyncHandler(updateUser));
+router.post('/users/:id/reset-password', asyncHandler(resetUserPassword));
 router.get('/newsletter', asyncHandler(listNewsletterSubscribers));
 
 // Notifications

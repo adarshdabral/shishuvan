@@ -250,4 +250,11 @@ Coupons and automatic discounts support editing, activation/deactivation, start/
 
 ## Media Storage
 
-Uploaded images use `/uploads/<file>` URLs and are validated (JPEG/PNG/WebP/GIF/AVIF up to 8 MB). In production set `MEDIA_STORAGE=r2` with the R2 credentials and run `node backend/scripts/syncUploadsToR2.js` once to copy existing local uploads to persistent Cloudflare R2 storage. **Content (CMS) → Asset health** reports referenced uploads missing from local storage; storefront images use a safe fallback until repaired.
+Uploaded images are validated (JPEG/PNG/WebP/GIF/AVIF up to 8 MB). In production, media is stored in **Cloudflare R2** and every uploaded asset receives a public HTTPS URL that is saved with the product, category, CMS entry, homepage section or logo. Because all visitors and server instances read the same R2 bucket, an image uploaded by an administrator appears across the whole website for all users immediately after saving.
+- **Required production configuration:** `MEDIA_STORAGE=r2`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_BASE_URL`. The server refuses to start if any are missing.
+- **Migrating old local uploads:** run `node backend/scripts/syncUploadsToR2.js` to copy existing local `/uploads` files into R2; existing `/uploads/<file>` URLs continue to resolve.
+- Local disk storage is used only in development and tests.
+
+**Content (CMS) → Asset health** reports referenced uploads that are missing from the active storage backend; storefront images use a safe fallback until repaired.
+
+**Payments & notifications deferred:** if Razorpay credentials are not configured, checkout displays "Payments temporarily unavailable" and returns HTTP 503 before reserving stock. If an external notification webhook is not configured, customer updates stay in the in-app Notifications inbox, and staff can issue a secure password reset (revoking all active sessions) from **Users & Access → Reset password**.

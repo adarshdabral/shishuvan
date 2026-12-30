@@ -5,16 +5,12 @@ import { api } from '@/lib/api';
 import { BUSINESS_EMAIL, useSiteContent, whatsappChatUrl } from '@/lib/siteContent';
 import { Icon } from './ui';
 
-const DEFAULT_AGES = ['0–3M', '3–6M', '6–9M', '6–12M', '9–12M', '12–18M', '18–24M', '1–2Y', '2–3Y', '3–5Y'];
-
 export function Footer() {
   const { home } = useSiteContent();
   const links = home.siteLinks;
   const [categories, setCategories] = useState<any[]>([]);
-  const [ages, setAges] = useState<string[]>(DEFAULT_AGES);
   useEffect(() => {
     api('/catalog/filters/meta').then((m) => {
-      if (Array.isArray(m?.ageGroups) && m.ageGroups.length) setAges(m.ageGroups.map((a: any) => a.label));
       if (Array.isArray(m?.categories)) setCategories(m.categories);
     }).catch(() => {});
   }, []);
@@ -49,14 +45,6 @@ export function Footer() {
           </div>
 
           <div>
-            <h3 className="footer-title">By age</h3>
-            {ages.slice(0, 6).map((label: string) => (
-              <Link key={label} href={`/shop?ageGroup=${encodeURIComponent(label)}`}>{label}</Link>
-            ))}
-            {ages.length > 6 && <Link href="/shop">See all age stages →</Link>}
-          </div>
-
-          <div>
             <h3 className="footer-title">Help &amp; care</h3>
             <Link href="/#faqs">FAQs</Link>
             <Link href="/policies/shipping">Shipping &amp; delivery</Link>
@@ -77,7 +65,7 @@ export function Footer() {
 
       <style jsx>{`
         .site-footer { background: #fff; border-top: 1px solid var(--line); padding: 56px 0 26px; margin-top: 64px; }
-        .footer-top { display: grid; grid-template-columns: 1.5fr repeat(3, 1fr); gap: 40px; padding-bottom: 42px; }
+        .footer-top { display: grid; grid-template-columns: 1.5fr repeat(2, 1fr); gap: 40px; padding-bottom: 42px; }
         .footer-brand p { color: var(--ink2); margin-top: 14px; max-width: 34ch; font-size: .92rem; }
         .logo { font-weight: 700; font-size: 1.55rem; letter-spacing: -.055em; display: inline-flex; align-items: baseline; }
         .logo span { color: var(--primary); }

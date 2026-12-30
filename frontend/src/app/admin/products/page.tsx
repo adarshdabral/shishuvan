@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AdminShell } from '@/components/AdminShell';
-import { api, API_URL } from '@/lib/api';
+import { api, API_URL, uploadFilesWithProgress } from '@/lib/api';
 import { ProductImageEditor } from '@/components/admin/ProductImageEditor';
 import { VariantAttributesEditor } from '@/components/admin/VariantAttributesEditor';
 import { SpecificationsEditor } from '@/components/admin/SpecificationsEditor';
@@ -33,8 +33,12 @@ export default function AdminProductsPage() {
   const [status, setStatus] = useState<'all' | 'active' | 'inactive' | 'archived'>('all');
   const [ageFilter, setAgeFilter] = useState('');
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [quickUploadId, setQuickUploadId] = useState('');
+  const [quickUploadProgress, setQuickUploadProgress] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkAgeGroups, setBulkAgeGroups] = useState<string[]>([]);
   const [showBulkAge, setShowBulkAge] = useState(false);
@@ -50,18 +54,25 @@ export default function AdminProductsPage() {
   const [busyId, setBusyId] = useState('');
 
   const load = async () => {
-    const params = new URLSearchParams({ q, status, page: String(page), limit: '20' });
-    if (ageFilter) params.set('ageGroup', ageFilter);
-    const [p, c] = await Promise.all([api(`/admin/products?${params}`), api('/admin/categories')]);
-    setProducts(p.products || []); setCategories(c.categories || []);
-    setPages(p.pages || 1); setTotal(p.total || 0);
-    setSelectedIds([]);
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ q, status, page: String(page), limit: String(limit) });
+      if (ageFilter) params.set('ageGroup', ageFilter);
+      const [p, c] = await Promise.all([api(`/admin/products?${params}`), api('/admin/categories')]);
+      setProducts(p.products || []); setCategories(c.categories || []);
+      setPages(p.pages || 1); setTotal(p.total || 0);
+      setSelectedIds([]);
+    } finally {
+      setLoading(false);
+    }
   };
   useEffect(() => {
     load().catch((e:any)=>setErr(e.message));
-    api('/admin/age-groups').then(r => setAgeOptions(r.ageGroups?.map((a: any) => a.label) || [])).catch(() => {});
+    api('/admin/age-groups').then(r => setAgeOptions(
+      r.selectableAgeGroups || [...(r.ageGroups?.map((a: any) => a.label) || []), r.allAgesLabel].filter(Boolean)
+    )).catch(() => {});
     /* eslint-disable-next-line */
-  }, [status, ageFilter, page]);
+  }, [status, ageFilter, page, limit]);
 
   const bulkAction = async (action: string, ageGroups?: string[]) => {
     if (!selectedIds.length) { setErr('Select at least one product first.'); return; }
@@ -128,6 +139,44 @@ export default function AdminProductsPage() {
       load();
     } catch (e: any) { setErr(e.message); }
     finally { setBusyId(''); }
+  };
+
+  const quickUpload = async (p: any, fileList: FileList | null) => {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const allowed = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
+    const invalid = files.find(f => !allowed.has(f.type) || f.size === 0 || f.size > 8 * 1024 * 1024);
+    if (invalid) {
+      setErr(`${invalid.name} is not a supported image or exceeds the 8 MB size limit.`);
+      return;
+    }
+    setErr(''); setMsg(''); setQuickUploadId(p._id); setQuickUploadProgress(0);
+    try {
+      const detail = await api(`/admin/products/${p._id}`);
+      const existing: any[] = detail.product?.images || [];
+      if (existing.length + files.length > 10) {
+        throw new Error(`A product can have up to 10 images (${existing.length} already saved).`);
+      }
+      const res = await uploadFilesWithProgress<{ files?: Array<{ url?: string; originalName?: string }> }>(
+        '/admin/uploads/images', files, setQuickUploadProgress
+      );
+      if (!Array.isArray(res.files) || res.files.length !== files.length) {
+        throw new Error('The server returned an invalid image upload response.');
+      }
+      const additions = res.files.map((file, index) => {
+        if (!file?.url || !/^https?:\/\//i.test(file.url)) {
+          throw new Error('The server returned an invalid image URL.');
+        }
+        return { url: file.url, alt: file.originalName || files[index].name, isPrimary: false, sortOrder: existing.length + index };
+      });
+      await api(`/admin/products/${p._id}`, { method: 'PUT', json: { images: [...existing, ...additions] } });
+      setMsg(`Uploaded ${files.length} image(s) for ${p.name}. The new images are now live across the site.`);
+      await load();
+    } catch (e: any) {
+      setErr(e.message || 'Quick image upload failed.');
+    } finally {
+      setQuickUploadId(''); setQuickUploadProgress(0);
+    }
   };
 
   const runCsv = async (dryRun: boolean) => {
@@ -247,7 +296,14 @@ export default function AdminProductsPage() {
       </section>
 
       <section className="panel">
-        <div className="panel-head"><div><p className="eyebrow">All products</p><h2 style={{ marginTop: 6 }}>{total} {total === 1 ? 'product' : 'products'}</h2></div></div>
+        <div className="panel-head"><div><p className="eyebrow">All products</p><h2 style={{ marginTop: 6 }}>{total} {total === 1 ? 'product' : 'products'}</h2></div>
+          <label className="muted" style={{ fontSize: '.82rem', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            Rows per page
+            <select className="select" aria-label="Rows per page" value={limit} onChange={e => { setLimit(Number(e.target.value)); setPage(1); }} style={{ width: 'auto', minHeight: 40 }}>
+              {[20, 50, 100].map(size => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
+        </div>
         <div className="admin-toolbar" style={{ marginBottom: 18 }}>
           <input className="input" placeholder="Search products…" aria-label="Search products" value={q} onChange={e=>setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { setPage(1); load(); } }} />
           <button className="btn btn-primary" onClick={() => { setPage(1); load(); }}>Search</button>
@@ -283,24 +339,51 @@ export default function AdminProductsPage() {
             </div>
           </div>
         )}
-        {products.length === 0 ? (
+        {loading && products.length === 0 ? (
+          <p className="muted" style={{ padding: '24px 0' }}>Loading products…</p>
+        ) : products.length === 0 ? (
           <EmptyState icon="box" title="No products found" description="Create a product above or try another search." />
         ) : (
           <>
             <div className="table-scroll">
               <table className="admin-table">
                 <thead><tr>
+                  <th>#</th>
                   <th><input type="checkbox" aria-label="Select all products on this page"
                     checked={selectedIds.length === products.length && products.length > 0}
                     onChange={e => setSelectedIds(e.target.checked ? products.map((p: any) => p._id) : [])} /></th>
                   <th>Product</th><th>Category</th><th>Age groups</th><th>Variants</th><th>Stock</th><th>Status</th><th>Actions</th>
                 </tr></thead>
                 <tbody>
-                  {products.map((p:any) => (
+                  {products.map((p:any, index: number) => (
                     <tr key={p._id}>
+                      <td className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{(page - 1) * limit + index + 1}</td>
                       <td><input type="checkbox" aria-label={`Select ${p.name}`} checked={selectedIds.includes(p._id)}
                         onChange={e => setSelectedIds(ids => e.target.checked ? [...ids, p._id] : ids.filter(id => id !== p._id))} /></td>
-                      <td style={{ fontWeight: 700 }}>{p.name}</td>
+                      <td style={{ fontWeight: 700 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 180 }}>
+                          {p.images?.[0]?.url ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={p.images[0].url} alt="" style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--line)', flexShrink: 0 }} />
+                          ) : <span style={{ width: 44, height: 44, borderRadius: 8, background: 'rgb(var(--brand-50))', display: 'grid', placeItems: 'center', flexShrink: 0 }}><Icon name="image" size={18} /></span>}
+                          <div style={{ minWidth: 0 }}>
+                            <div>{p.name}</div>
+                            {quickUploadId === p._id ? (
+                              <span className="muted" style={{ fontSize: '.74rem', fontWeight: 500 }}>
+                                Uploading… {quickUploadProgress}%
+                              </span>
+                            ) : (
+                              <label className="textlink" style={{ fontSize: '.74rem', fontWeight: 600, cursor: 'pointer', display: 'inline-block', marginTop: 2 }}>
+                                Quick upload images
+                                <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" multiple
+                                  aria-label={`Quick upload images for ${p.name}`} style={{ display: 'none' }}
+                                  disabled={quickUploadId === p._id}
+                                  onChange={e => { quickUpload(p, e.target.files); e.target.value = ''; }} />
+                              </label>
+                            )}
+                          </div>
+                        </div>
+                      </td>
                       <td className="muted">{p.category?.name}</td>
                       <td className="muted" style={{ fontSize: '.8rem' }}>
                         {(p.ageGroups || []).join(', ') || <span className="badge badge-warning">No age groups</span>}
@@ -327,13 +410,16 @@ export default function AdminProductsPage() {
                 </tbody>
               </table>
             </div>
-            {pages > 1 && (
-              <div className="admin-toolbar" style={{ justifyContent: 'center', marginTop: 16 }}>
-                <button type="button" className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>← Previous</button>
+            <div className="admin-toolbar" style={{ justifyContent: 'space-between', marginTop: 16, flexWrap: 'wrap', gap: 12 }}>
+              <span className="muted" style={{ fontSize: '.82rem' }}>
+                Showing {total ? (page - 1) * limit + 1 : 0}–{Math.min(page * limit, total)} of {total}
+              </span>
+              <div className="inline-actions">
+                <button type="button" className="btn btn-outline btn-sm" disabled={page <= 1 || loading} onClick={() => setPage(p => p - 1)}>← Previous</button>
                 <span className="muted" style={{ fontSize: '.85rem', fontWeight: 600 }}>Page {page} of {pages}</span>
-                <button type="button" className="btn btn-outline btn-sm" disabled={page >= pages} onClick={() => setPage(p => p + 1)}>Next →</button>
+                <button type="button" className="btn btn-outline btn-sm" disabled={page >= pages || loading} onClick={() => setPage(p => p + 1)}>Next →</button>
               </div>
-            )}
+            </div>
           </>
         )}
       </section>

@@ -322,4 +322,13 @@ test('F-15/F-20/F-22 promotions validation, media health and coupon nudge eligib
   const health = await req('/api/admin/media/health', { cookie: adminCookie });
   assert.equal(health.status, 200);
   assert.ok(Array.isArray(health.data.missing));
+  assert.equal(health.data.mode, 'local');
+
+  // Admin-assisted recovery when external notifications are skipped.
+  const staff = (await req('/api/admin/users', { cookie: adminCookie })).data.users.find(u => u.email === 'staff@test.local');
+  const adminReset = await req(`/api/admin/users/${staff._id}/reset-password`, {
+    method: 'POST', cookie: adminCookie, json: { newPassword: 'RecoveredPass123!' },
+  });
+  assert.equal(adminReset.status, 200);
+  assert.equal((await login('staff@test.local', 'RecoveredPass123!')).length > 0, true);
 });

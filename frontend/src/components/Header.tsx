@@ -8,9 +8,8 @@ import { readGuestCart, subscribeToGuestCart } from '@/lib/guestCart.mjs';
 import { BUSINESS_EMAIL, useSiteContent, whatsappChatUrl } from '@/lib/siteContent';
 import { Icon } from './ui';
 
-const AGE_LINKS = ['0–3M', '3–6M', '6–9M', '6–12M', '9–12M', '12–18M', '18–24M', '1–2Y', '2–3Y', '3–5Y'];
 const COLLECTION_LINKS = [
-  { label: 'Newborn Essentials', href: `/shop?ageGroup=${encodeURIComponent('0–3M')}`, img: '/images/ref/col-newborn.webp' },
+  { label: 'Newborn Essentials', href: '/shop?sort=newest', img: '/images/ref/col-newborn.webp' },
   { label: 'Everyday Kidswear', href: '/shop?category=baby-clothing', img: '/images/ref/col-everyday.webp' },
   { label: 'Party Collection', href: '/shop?category=baby-clothing', img: '/images/ref/col-party.png' },
   { label: 'Feeding & Care', href: '/shop?category=feeding-essentials', img: '/images/ref/prod-romper.webp' },
@@ -23,12 +22,11 @@ export function Header() {
   const logoUrl = links.logoUrl;
   const router = useRouter();
   const pathname = usePathname();
-  const [mega, setMega] = useState<'shop' | 'age' | 'collections' | null>(null);
+  const [mega, setMega] = useState<'shop' | 'collections' | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [cartCount, setCartCount] = useState(0);
   const [categories, setCategories] = useState<any[]>([]);
-  const [ages, setAges] = useState<string[]>(AGE_LINKS);
   const [navError, setNavError] = useState(false);
   const [categorySearch, setCategorySearch] = useState('');
   const navRef = useRef<HTMLDivElement>(null);
@@ -39,9 +37,6 @@ export function Header() {
       api('/catalog/filters/meta'),
       api('/catalog/categories'),
     ]).then(([m, c]) => {
-      if (Array.isArray(m?.ageGroups) && m.ageGroups.length) {
-        setAges(m.ageGroups.map((a: any) => a.label));
-      }
       setCategories(c.categories || []);
     }).catch(() => setNavError(true));
   };
@@ -116,17 +111,12 @@ export function Header() {
           </Link>
 
           <nav className="main-nav" aria-label="Primary">
-            <Link href="/#growing" aria-current={pathname === '/' ? 'page' : undefined} onMouseEnter={() => setMega(null)}>Our Story</Link>
+            <Link href="/#campaign" aria-current={pathname === '/' ? 'page' : undefined} onMouseEnter={() => setMega(null)}>Our Story</Link>
             <Link href="/shop" aria-current={pathname.startsWith('/shop') ? 'page' : undefined} onMouseEnter={() => setMega(null)}>All Products</Link>
             <button type="button" className={`nav-trigger ${mega === 'shop' ? 'open' : ''}`}
               aria-expanded={mega === 'shop'} aria-haspopup="true"
               onMouseEnter={() => setMega('shop')} onClick={() => setMega(mega === 'shop' ? null : 'shop')}>
               Shop by Category <Icon name="chevron" size={15} className="nav-chevron" />
-            </button>
-            <button type="button" className={`nav-trigger ${mega === 'age' ? 'open' : ''}`}
-              aria-expanded={mega === 'age'} aria-haspopup="true"
-              onMouseEnter={() => setMega('age')} onClick={() => setMega(mega === 'age' ? null : 'age')}>
-              Shop by Age <Icon name="chevron" size={15} className="nav-chevron" />
             </button>
             <button type="button" className={`nav-trigger ${mega === 'collections' ? 'open' : ''}`}
               aria-expanded={mega === 'collections'} aria-haspopup="true"
@@ -241,33 +231,6 @@ export function Header() {
                   </div>
                 </>
               )}
-              {mega === 'age' && (
-                <>
-                  <div style={{ gridColumn: 'span 2' }}>
-                    <p className="eyebrow">Find the exact age variant</p>
-                    <p className="muted" style={{ marginTop: 8, maxWidth: '48ch', fontSize: '.92rem' }}>
-                      Every age has its own price and stock. Pick a stage to see products priced for that exact age.
-                    </p>
-                    <div className="mega-age-grid">
-                      {ages.map((a: string) => (
-                        <a key={a} href={`/shop?ageGroup=${encodeURIComponent(a)}`} onClick={gateClick(`/shop?ageGroup=${encodeURIComponent(a)}`)}>
-                          <Icon name="sparkle" size={16} /> {a}
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="mega-promo" onClick={() => gate('/shop')} role="button" tabIndex={0}
-                    onKeyDown={(e) => { if (e.key === 'Enter') gate('/shop'); }}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src="/images/ref/stage-2.webp" alt="Toddler collection" />
-                    <div className="mega-promo-body">
-                      <span className="badge badge-brand">Grow with me</span>
-                      <strong>Made for every chapter</strong>
-                      <span>0 – 16 years →</span>
-                    </div>
-                  </div>
-                </>
-              )}
               {mega === 'collections' && (
                 <>
                   <div style={{ gridColumn: 'span 3' }}>
@@ -293,11 +256,13 @@ export function Header() {
         <div className={`mmenu ${menuOpen ? 'open' : ''}`} id="mmenu">
           <div className="wrap" style={{ paddingTop: 8, paddingBottom: 22 }}>
             <p className="eyebrow" style={{ marginBottom: 12 }}>Explore</p>
-            <Link href="/#growing" aria-current={pathname === '/' ? 'page' : undefined}>Our Story </Link>
-            <a href="/shop" aria-current={pathname.startsWith('/shop') ? 'page' : undefined} onClick={gateClick('/shop')}><Icon name="grid" size={17} /> All Products</a>
+            <Link className="mmenu-link" href="/#campaign" aria-current={pathname === '/' ? 'page' : undefined} onClick={() => setMenuOpen(false)}>
+              <Icon name="sparkle" size={17} /> Our Story
+            </Link>
+            <a className="mmenu-link" href="/shop" aria-current={pathname.startsWith('/shop') ? 'page' : undefined} onClick={gateClick('/shop')}><Icon name="grid" size={17} /> All Products</a>
             {navError && <p className="mega-error">Categories couldn’t load. <button type="button" onClick={loadNavMeta}>Retry</button></p>}
             {categories.map((c: any) => (
-              <a key={c._id} className="mmenu-category" href={`/shop?category=${encodeURIComponent(c.slug)}`} onClick={gateClick(`/shop?category=${encodeURIComponent(c.slug)}`)}>
+              <a key={c._id} className="mmenu-link mmenu-category" href={`/shop?category=${encodeURIComponent(c.slug)}`} onClick={gateClick(`/shop?category=${encodeURIComponent(c.slug)}`)}>
                 {c.image ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={c.image} alt="" loading="lazy" />
@@ -305,12 +270,6 @@ export function Header() {
                 {c.name}
               </a>
             ))}
-            <p className="eyebrow" style={{ margin: '20px 0 10px' }}>Shop by age</p>
-            <div className="mmenu-chips">
-              {ages.map((a: string) => (
-                <a key={a} href={`/shop?ageGroup=${encodeURIComponent(a)}`} onClick={gateClick(`/shop?ageGroup=${encodeURIComponent(a)}`)} className="chip">{a}</a>
-              ))}
-            </div>
             <div className="mmenu-actions">
               {user ? (
                 <>
@@ -440,9 +399,6 @@ export function Header() {
         .mega-promo-body { position: absolute; inset: auto 18px 18px; z-index: 1; color: #fff; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
         .mega-promo-body strong { font-size: 1.1rem; font-weight: 700; }
         .mega-promo-body > span:last-child { font-size: .82rem; opacity: .92; }
-        .mega-age-grid { margin-top: 18px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-        .mega-age-grid a { display: flex; align-items: center; gap: 8px; padding: 13px 15px; border: 1px solid var(--nav-border); border-radius: var(--nav-menu-radius); font-size: .88rem; font-weight: var(--nav-weight); color: var(--ink); background: rgb(var(--brand-50) / .5); transition: var(--nav-t); }
-        .mega-age-grid a:hover, .mega-age-grid a:active { border-color: var(--primary); background: #fff; color: var(--nav-hover-fg); }
         .mega-col-grid { margin-top: 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
         .mega-col-grid a { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: var(--nav-menu-radius); transition: var(--nav-t); }
         .mega-col-grid a:hover, .mega-col-grid a:active { background: rgb(var(--brand-50)); }
@@ -451,30 +407,36 @@ export function Header() {
         .mega-col-grid strong { font-size: .9rem; font-weight: var(--nav-weight); }
         .mega-col-grid span { font-size: .78rem; color: rgb(var(--brand-700)); font-weight: 600; }
 
-        /* Mobile drawer uses the same type, rhythm and states as desktop nav. */
+        /* Mobile drawer: identical height, padding, type and states for every link. */
         .burger { display: none; }
-        .mmenu { display: none; border-top: 1px solid var(--line); background: #fff; max-height: calc(100dvh - var(--header-h) - 68px); overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); }
-        .mmenu a:not(.chip):not(.ann-chat):not(.btn), .mmenu button:not(.btn) {
-          display: flex; align-items: center; gap: 10px;
-          padding: 12px 14px; min-height: 46px; margin-bottom: 2px;
+        .mmenu { display: none; border-top: 1px solid var(--line); background: #fff; max-height: calc(100dvh - var(--header-h) - 68px); overflow-y: auto; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
+        .mmenu .mmenu-link, .mmenu .eyebrow {
+          box-sizing: border-box; width: 100%; max-width: 100%;
+        }
+        .mmenu .mmenu-link {
+          display: flex; align-items: center; gap: 11px;
+          padding: 11px 14px; min-height: 48px; margin-bottom: 4px;
           border-radius: var(--nav-menu-radius);
+          border: 1px solid transparent; background: transparent;
           font-family: var(--font-sans); font-size: .95rem; font-weight: var(--nav-weight);
-          line-height: var(--nav-line); text-align: left;
-          color: var(--ink); background: transparent; border: 1px solid transparent;
+          line-height: var(--nav-line); letter-spacing: 0; text-align: left;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+          color: var(--ink); text-decoration: none; cursor: pointer;
           transition: var(--nav-t);
         }
-        .mmenu a:not(.chip):not(.ann-chat):not(.btn):hover,
-        .mmenu a:not(.chip):not(.ann-chat):not(.btn):active,
-        .mmenu button:not(.btn):hover { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); }
-        .mmenu a:not(.chip)[aria-current="page"] { color: var(--nav-hover-fg); background: var(--nav-active-bg); border-color: rgb(var(--brand-200)); }
-        .mmenu-category img { width: 32px; height: 32px; border-radius: 8px; object-fit: cover; flex: none; }
-        .mmenu-category svg { color: rgb(var(--brand-700)); flex: none; }
-        .mmenu-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
-        .mmenu-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+        .mmenu .mmenu-link > svg { color: rgb(var(--brand-700)); flex: none; }
+        .mmenu .mmenu-link > span:not(.mega-link-icon) { overflow: hidden; text-overflow: ellipsis; }
+        .mmenu .mmenu-link:hover,
+        .mmenu .mmenu-link:active,
+        .mmenu .mmenu-link:focus-visible { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); border-color: rgb(var(--brand-200)); }
+        .mmenu .mmenu-link[aria-current="page"] { color: var(--nav-hover-fg); background: var(--nav-active-bg); border-color: rgb(var(--brand-200)); }
+        .mmenu-category img { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; flex: none; }
+        .mmenu-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+        .mmenu-actions .btn { width: 100%; min-height: 46px; padding: 11px 12px; font-size: .88rem; text-align: center; white-space: nowrap; }
         .mmenu-contact { display: flex; flex-direction: column; gap: 4px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
         .mmenu-contact a:not(.ann-chat) {
           display: flex; align-items: center; gap: 10px;
-          padding: 10px 14px; border-radius: var(--nav-menu-radius);
+          padding: 10px 14px; min-height: 42px; border-radius: var(--nav-menu-radius);
           font-size: .88rem; font-weight: 500; color: var(--nav-muted); transition: var(--nav-t);
         }
         .mmenu-contact a:not(.ann-chat):hover { background: rgb(var(--brand-50)); color: var(--nav-hover-fg); }

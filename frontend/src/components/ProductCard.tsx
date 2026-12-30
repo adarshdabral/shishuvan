@@ -98,6 +98,14 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
         <Link href={href} className="pcard-name">{product.name}</Link>
         {product.shortDescription && <p className="pcard-sub">{product.shortDescription}</p>}
 
+        {product.ageGroups?.length > 0 && (
+          <div className="pcard-age-groups" aria-label="Global age groups">
+            {product.ageGroups.map((label: string) => (
+              <span key={label} className="age-tag">{label}</span>
+            ))}
+          </div>
+        )}
+
         {allVariants.length > 0 && (
           <div className="pcard-ages" aria-label="Available age variants">
             {allVariants.slice(0, 4).map((av: any) => (
@@ -160,6 +168,8 @@ export function ProductCard({ product, ageGroup = '', badge, onNotify }: {
         .pcard-name { font-size: 1.05rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.3; color: var(--ink); }
         .pcard-name:hover { color: rgb(var(--brand-700)); }
         .pcard-sub { font-size: .82rem; color: var(--ink2); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .pcard-age-groups { display: flex; flex-wrap: wrap; gap: 5px; }
+        .age-tag { font-size: .7rem; font-weight: 700; padding: 4px 9px; border-radius: 99px; background: rgb(var(--blush-50)); color: rgb(var(--brand-700)); border: 1px solid rgb(var(--brand-100)); }
         .pcard-ages { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
         .age-chip { font-size: .7rem; font-weight: 600; padding: 4px 9px; border-radius: 99px; background: rgb(var(--brand-50)); color: var(--ink2); border: 1px solid transparent; }
         button.age-chip { cursor: pointer; transition: all .16s; }

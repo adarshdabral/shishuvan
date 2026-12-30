@@ -1,7 +1,10 @@
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { User } from '../models/User.js';
 import { Order } from '../models/Order.js';
 import { ActivityLog } from '../models/ActivityLog.js';
+import { RefreshToken } from '../models/RefreshToken.js';
+import { PasswordResetToken } from '../models/PasswordResetToken.js';
 import { HttpError } from '../utils/httpError.js';
 import { roundMoney } from '../utils/pricing.js';
 
@@ -67,4 +70,28 @@ export async function updateUser(req, res) {
   await user.save();
   await ActivityLog.create({ actor: req.user._id, action: 'update', entityType: 'User', entityId: user._id.toString(), summary: `Updated account ${user.email}` });
   res.json({ success: true, user: user.toSafeObject() });
+}
+
+// Admin-assisted account recovery when external email/SMS delivery is not configured.
+export async function resetUserPassword(req, res) {
+  const schema = z.object({ newPassword: z.string().min(8).max(100) });
+  const { newPassword } = schema.parse(req.body);
+  if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(400, 'Invalid user ID');
+  const user = await User.findById(req.params.id);
+  if (!user) throw new HttpError(404, 'User not found');
+  if (String(user._id) === String(req.user._id)) {
+    throw new HttpError(400, 'Use the change-password form in your account to update your own password');
+  }
+  user.password = newPassword;
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
+  await user.save();
+  await Promise.all([
+    RefreshToken.deleteMany({ user: user._id }),
+    PasswordResetToken.updateMany({ user: user._id, usedAt: null }, { $set: { usedAt: new Date() } }),
+  ]);
+  await ActivityLog.create({
+    actor: req.user._id, action: 'reset_password', entityType: 'User', entityId: user._id.toString(),
+    summary: `Admin reset password for ${user.email}; active sessions revoked`,
+  });
+  res.json({ success: true, message: 'Password reset and active sessions revoked.' });
 }

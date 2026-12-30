@@ -5,11 +5,12 @@ import { ProductVariant } from '../models/ProductVariant.js';
 import { Category } from '../models/Category.js';
 import { CarouselItem, Testimonial, HomeContent } from '../models/Content.js';
 import { env } from '../config/env.js';
+import { mediaObjectExists } from '../services/mediaStorage.js';
 
 const UPLOAD_URL_RX = /^\/uploads\/([A-Za-z0-9._-]+)$/;
 
 async function getMediaHealth(_req, res) {
-  const uploadsDir = path.resolve(process.cwd(), 'uploads');
+  const uploadsDir = env.uploadsDir;
   const [products, variants, categories, carousel, testimonials, home] = await Promise.all([
     Product.find().select('name images').lean(),
     ProductVariant.find().select('sku images').lean(),
@@ -35,16 +36,19 @@ async function getMediaHealth(_req, res) {
     if (!unique.has(r.url)) unique.set(r.url, { ...r, owners: [] });
     unique.get(r.url).owners.push(r.owner);
   }
-  const items = [...unique.values()].map(r => ({
-    url: r.url,
-    owners: [...new Set(r.owners)],
-    existsLocally: env.mediaStorage === 'r2' ? true : fs.existsSync(path.join(uploadsDir, r.file)),
+  const items = await Promise.all([...unique.values()].map(async r => {
+    const existsLocally = fs.existsSync(path.join(uploadsDir, r.file));
+    const available = env.mediaStorage === 'r2'
+      ? (existsLocally || await mediaObjectExists(r.file))
+      : existsLocally;
+    return { url: r.url, owners: [...new Set(r.owners)], existsLocally, available };
   }));
   res.json({
     success: true,
     mode: env.mediaStorage,
+    uploadsDir: env.mediaStorage === 'local' ? uploadsDir : undefined,
     total: items.length,
-    missing: items.filter(i => !i.existsLocally),
+    missing: items.filter(i => !i.available),
   });
 }
 

@@ -553,7 +553,7 @@ test('cart, coupon, server-side pricing, checkout stock reservation and payment 
   assert.equal(checkout.data.order.grandTotal, 3402);
   assert.equal(checkout.data.order.paymentStatus, 'pending');
   assert.match(checkout.data.order.paymentNote || '', /Awaiting payment confirmation/);
-  assert.equal(checkout.data.payment.provider, 'razorpay');
+  assert.equal(checkout.data.payment.provider, 'cashfree');
   assert.equal(checkout.data.payment.amount, 340200);
   assert.ok(checkout.data.payment.orderId);
   assert.ok(!('keySecret' in checkout.data.payment));
@@ -786,7 +786,8 @@ test('server-side checkout is idempotent and payment signature verification conf
   const { order, payment: intent } = first.data;
   assert.equal(order.grandTotal, 1890);
   assert.equal(order.paymentStatus, 'pending');
-  assert.equal(intent.provider, 'razorpay');
+  assert.equal(intent.provider, 'cashfree');
+  assert.ok(intent.paymentSessionId);
   assert.equal(intent.amount, 189000);
   assert.equal(intent.currency, 'INR');
   assert.equal(intent.testMode, true);
@@ -833,7 +834,7 @@ test('server-side checkout is idempotent and payment signature verification conf
 });
 
 test('failed payment releases stock, retry re-reserves it, and webhook HMAC is enforced', async () => {
-  const { computeWebhookSignature } = await import('../src/services/razorpayService.js');
+  const { computeWebhookSignature } = await import('../src/services/cashfreeService.js');
   // Normalize stock after earlier checkout tests so this test starts from a known state.
   await models.ProductVariant.updateOne({ _id: variantId }, { $set: { stock: 10 } });
   await req('/api/cart/items', {
@@ -866,26 +867,33 @@ test('failed payment releases stock, retry re-reserves it, and webhook HMAC is e
   assert.notEqual(retry.data.payment.orderId, checkout.data.payment.orderId);
   assert.equal((await models.ProductVariant.findById(variantId)).stock, 9);
 
-  const webhookEntity = {
-    id: `pay_webhook_${randomBytes(6).toString('hex')}`,
-    order_id: retry.data.payment.orderId,
-    amount: retry.data.payment.amount,
-    currency: 'INR',
-    status: 'captured',
-  };
+  const cfPaymentId = `pay_webhook_${randomBytes(6).toString('hex')}`;
   const raw = JSON.stringify({
-    event: 'payment.captured',
-    payload: { payment: { entity: webhookEntity } },
+    type: 'PAYMENT_SUCCESS_WEBHOOK',
+    data: {
+      order: {
+        order_id: retry.data.payment.orderId,
+        order_amount: retry.data.payment.amount / 100,
+        order_currency: 'INR',
+      },
+      payment: {
+        cf_payment_id: cfPaymentId,
+        payment_status: 'SUCCESS',
+        payment_amount: retry.data.payment.amount / 100,
+        payment_currency: 'INR',
+      },
+    },
   });
-  const badSignature = await req('/api/webhooks/razorpay', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': 'deadbeef' }, body: raw,
+  const timestamp = String(Date.now());
+  const badSignature = await req('/api/webhooks/cashfree', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-webhook-signature': 'invalid', 'x-webhook-timestamp': timestamp }, body: raw,
   });
   assert.equal(badSignature.status, 401);
   assert.equal((await models.Order.findById(order._id)).paymentStatus, 'pending');
 
-  const signature = computeWebhookSignature(raw);
-  const webhook = await req('/api/webhooks/razorpay', {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': signature }, body: raw,
+  const signature = computeWebhookSignature(raw, timestamp);
+  const webhook = await req('/api/webhooks/cashfree', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-webhook-signature': signature, 'x-webhook-timestamp': timestamp }, body: raw,
   });
   assert.equal(webhook.status, 200, JSON.stringify(webhook.data));
   assert.equal(webhook.data.received, true);
@@ -893,6 +901,6 @@ test('failed payment releases stock, retry re-reserves it, and webhook HMAC is e
   assert.equal(confirmed.paymentStatus, 'paid');
   assert.equal(confirmed.fulfillmentStatus, 'confirmed');
   const webhookPayment = await models.Payment.findOne({ providerOrderId: retry.data.payment.orderId });
-  assert.equal(webhookPayment.providerPaymentId, webhookEntity.id);
+  assert.equal(webhookPayment.providerPaymentId, cfPaymentId);
   await models.ProductVariant.updateOne({ _id: variantId }, { $set: { stock: 10 } });
 });
