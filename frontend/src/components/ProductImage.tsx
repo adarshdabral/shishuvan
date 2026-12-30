@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 export const FALLBACK_PRODUCT_IMAGE = '/images/ref/prod-muslin.webp';
 
@@ -8,12 +8,14 @@ export const FALLBACK_PRODUCT_IMAGE = '/images/ref/prod-muslin.webp';
 export function ProductImage({ src, alt, fallback = FALLBACK_PRODUCT_IMAGE, ...rest }: {
   src?: string | null;
   alt: string;
-  fallback?: string;
+  fallback?: string | null;
 } & React.ImgHTMLAttributes<HTMLImageElement>) {
-  const requested = src || fallback;
+  const requested = src || fallback || '';
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  useEffect(() => setFailedSrc(null), [requested]);
-  const effective = failedSrc === requested ? fallback : requested;
+  const failed = failedSrc === requested;
+  if (!requested || (failed && !fallback)) return null;
+  const effective = failed ? fallback : requested;
+  if (!effective) return null;
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img

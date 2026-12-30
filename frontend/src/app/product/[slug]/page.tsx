@@ -22,6 +22,7 @@ function ProductInner() {
   const [loading, setLoading] = useState(true);
   const [selectedVariantId, setSelectedVariantId] = useState<string>('');
   const [activeImage, setActiveImage] = useState(0);
+  const [unavailableImageSrc, setUnavailableImageSrc] = useState<string | null>(null);
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [qty, setQty] = useState(1);
   const [adding, setAdding] = useState(false);
@@ -70,8 +71,8 @@ function ProductInner() {
   const { product, variants, reviews, reviewSummary, related } = data;
   const selected = variants.find((v: any) => v._id === selectedVariantId) || variants[0];
   const gallery: any[] = [
-    ...(selected?.images || []),
     ...(product.images || []),
+    ...(selected?.images || []),
   ]
     .filter((im: any) => typeof im?.url === 'string' && im.url.trim())
     .filter((im: any, i: number, arr: any[]) => arr.findIndex(x => x.url === im.url) === i);
@@ -166,7 +167,19 @@ function ProductInner() {
             }}
             onPointerUp={handleGalleryPointerUp}
             onPointerCancel={() => { swipeStart.current = null; }}>
-            <ProductImage className="gallery-image" src={img} alt={selectedImage?.alt || product.name} />
+            {img && unavailableImageSrc !== img ? (
+              <ProductImage
+                className="gallery-image"
+                src={img}
+                fallback={null}
+                alt={selectedImage?.alt || product.name}
+                onError={() => setUnavailableImageSrc(img)}
+              />
+            ) : (
+              <span className="gallery-unavailable" role="status">
+                {img ? 'Image unavailable' : 'No product images available'}
+              </span>
+            )}
             {gallery.length > 1 && (
               <>
                 <button type="button" className="gallery-nav gallery-prev" aria-label="Previous product image"
@@ -178,7 +191,7 @@ function ProductInner() {
                   <Icon name="arrow" size={18} />
                 </button>
                 <span className="gallery-counter" aria-live="polite" aria-atomic="true">
-                  {activeImageIndex + 1} / {gallery.length}
+                  {activeImageIndex + 1}/{gallery.length}
                 </span>
               </>
             )}
@@ -191,7 +204,7 @@ function ProductInner() {
                 <button key={im.url} type="button" className={`thumb ${activeImageIndex === i ? 'active' : ''}`}
                   aria-label={`View image ${i + 1} of ${gallery.length}`} aria-pressed={activeImageIndex === i}
                   onClick={() => selectImage(i)}>
-                  <ProductImage className="thumb-image" src={im.url} alt={im.alt || product.name} />
+                  <ProductImage className="thumb-image" src={im.url} fallback={null} alt={im.alt || product.name} />
                 </button>
               ))}
             </div>
@@ -390,12 +403,13 @@ function ProductInner() {
         .pdp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 52px; align-items: start; }
         .gallery-main { position: relative; display: grid; place-items: center; aspect-ratio: 1 / 1; border-radius: 30px; overflow: hidden; background: rgb(var(--brand-50)); border: 1px solid var(--line); touch-action: pan-y; user-select: none; }
         .gallery-main :global(.gallery-image) { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center; }
+        .gallery-unavailable { display: grid; place-items: center; width: 100%; height: 100%; padding: 18px; color: var(--ink2); font-size: .9rem; font-weight: 600; text-align: center; }
         .gallery-main :global(.badge) { position: absolute; top: 18px; left: 18px; margin-right: 8px; }
         .gallery-thumbs { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
         .thumb { width: 76px; height: 76px; min-height: 76px; padding: 0; border-radius: 14px; overflow: hidden; border: 2px solid transparent; background: rgb(var(--brand-50)); }
         .thumb.active { border-color: var(--primary); }
         .thumb:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-        .thumb :global(.thumb-image) { width: 100%; height: 100%; object-fit: cover; }
+        .thumb :global(.thumb-image) { width: 100%; height: 100%; object-fit: contain; }
         .gallery-nav { position: absolute; top: 50%; z-index: 2; display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: rgb(255 255 255 / .94); color: var(--ink); transform: translateY(-50%); transition: background .18s ease, color .18s ease, opacity .18s ease; }
         .gallery-nav:hover:not(:disabled) { background: #fff; color: rgb(var(--brand-700)); }
         .gallery-nav:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
@@ -403,7 +417,7 @@ function ProductInner() {
         .gallery-prev { left: 14px; }
         .gallery-prev svg { transform: rotate(180deg); }
         .gallery-next { right: 14px; }
-        .gallery-counter { display: none; position: absolute; right: 12px; bottom: 12px; z-index: 2; align-items: center; min-height: 30px; padding: 4px 10px; border: 1px solid rgb(var(--line-rgb) / .7); border-radius: 999px; background: rgb(255 255 255 / .94); color: var(--ink); font-size: .78rem; font-weight: 700; }
+        .gallery-counter { display: inline-flex; position: absolute; right: 12px; bottom: 12px; z-index: 2; align-items: center; min-height: 30px; padding: 4px 10px; border: 1px solid rgb(var(--line-rgb) / .7); border-radius: 999px; background: rgb(255 255 255 / .94); color: var(--ink); font-size: .78rem; font-weight: 700; }
         .pdp-info h1 { font-size: clamp(2rem, 3.8vw, 3rem); margin: 12px 0 10px; }
         .pdp-rating { display: inline-flex; align-items: center; gap: 9px; font-size: .84rem; color: var(--ink2); font-weight: 600; margin-bottom: 12px; text-decoration: none; border-radius: 6px; }
         .pdp-rating:hover { color: rgb(var(--brand-700)); text-decoration: underline; }
@@ -474,7 +488,6 @@ function ProductInner() {
           .related-grid { grid-template-columns: repeat(2, 1fr); }
           .gallery-thumbs { flex-wrap: nowrap; overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: thin; }
           .thumb { flex: 0 0 68px; width: 68px; height: 68px; min-height: 68px; }
-          .gallery-counter { display: inline-flex; }
         }
         @media (max-width: 520px) { .related-grid { grid-template-columns: 1fr; } .buy-row { flex-wrap: wrap; } .rating-summary { grid-template-columns: 1fr; gap: 18px; } }
       `}</style>

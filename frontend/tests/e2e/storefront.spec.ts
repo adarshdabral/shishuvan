@@ -147,6 +147,26 @@ test.describe('storefront routes and quality', () => {
   });
 
   test('product gallery thumbnails, controls, keyboard and mobile swipe stay synchronized', async ({ page }) => {
+    let galleryUrls: string[] = [];
+    await page.route('**/api/catalog/products/abc-babycare-product', async route => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      const firstImage = payload.product.images?.[0] || payload.variants?.[0]?.images?.[0];
+      if (!firstImage?.url) throw new Error('Gallery fixture needs an admin-uploaded product image');
+      const imageUrl = (suffix: string | number) => `${firstImage.url}${firstImage.url.includes('?') ? '&' : '?'}gallery-image=${suffix}`;
+      galleryUrls = Array.from({ length: 4 }, (_, index) => imageUrl(index + 1));
+      payload.product.images = galleryUrls.map((url, index) => ({ ...firstImage, url, alt: `Product image ${index + 1}` }));
+      payload.variants = payload.variants.map((variant: any) => ({
+        ...variant,
+        images: [{ ...firstImage, url: imageUrl('variant'), alt: 'Variant image' }],
+      }));
+      await route.fulfill({ response, json: payload });
+    });
+    await page.route(/gallery-image=/, route => route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" fill="#8b5cf6"/></svg>',
+    }));
     await page.goto('/product/abc-babycare-product');
     const mainImage = page.locator('.gallery-main > img');
     const thumbnails = page.locator('.gallery-thumbs .thumb');
@@ -157,20 +177,29 @@ test.describe('storefront routes and quality', () => {
       return width / height;
     });
     expect(desktopFrameRatio).toBeCloseTo(1, 2);
-    await expect(thumbnails).toHaveCount(2);
-    const secondImageUrl = await thumbnails.nth(1).locator('img').getAttribute('src');
-    expect(secondImageUrl).toBeTruthy();
-
-    await thumbnails.nth(1).click();
-    await expect(mainImage).toHaveAttribute('src', secondImageUrl!);
-    await expect(thumbnails.nth(1)).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: 'Previous product image' }).click();
+    await expect(thumbnails).toHaveCount(5);
+    await expect(mainImage).toHaveAttribute('src', galleryUrls[0]);
     await expect(thumbnails.nth(0)).toHaveAttribute('aria-pressed', 'true');
+    await expect(thumbnails.nth(0)).toHaveCSS('border-top-color', 'rgb(139, 92, 246)');
+    for (let index = 0; index < galleryUrls.length; index += 1) {
+      await expect(thumbnails.nth(index).locator('img')).toHaveAttribute('src', galleryUrls[index]);
+      await expect(thumbnails.nth(index).locator('img')).toHaveCSS('object-fit', 'contain');
+    }
+
+    await thumbnails.nth(2).click();
+    await expect(mainImage).toHaveAttribute('src', galleryUrls[2]);
+    await expect(thumbnails.nth(2)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.gallery-counter')).toHaveText('3/5');
+    await page.getByRole('button', { name: 'Previous product image' }).click();
+    await expect(mainImage).toHaveAttribute('src', galleryUrls[1]);
+    await expect(thumbnails.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Next product image' }).click();
+    await expect(mainImage).toHaveAttribute('src', galleryUrls[2]);
 
     await page.locator('.gallery-main').focus();
-    await page.keyboard.press('ArrowRight');
-    await expect(mainImage).toHaveAttribute('src', secondImageUrl!);
-    await expect(page.locator('.gallery-counter')).toHaveText('2 / 2');
+    await page.keyboard.press('ArrowLeft');
+    await expect(mainImage).toHaveAttribute('src', galleryUrls[1]);
+    await expect(page.locator('.gallery-counter')).toHaveText('2/5');
 
     await page.setViewportSize({ width: 390, height: 844 });
     const gallery = page.locator('.gallery-main');
@@ -179,18 +208,20 @@ test.describe('storefront routes and quality', () => {
       return width / height;
     });
     expect(mobileFrameRatio).toBeCloseTo(1, 2);
+    await thumbnails.nth(0).click();
+    await expect(page.locator('.gallery-counter')).toHaveText('1/5');
     await gallery.dispatchEvent('pointerdown', {
       pointerId: 1, pointerType: 'touch', clientX: 260, clientY: 120, buttons: 1,
     });
     await gallery.dispatchEvent('pointerup', {
       pointerId: 1, pointerType: 'touch', clientX: 70, clientY: 122, buttons: 0,
     });
-    await expect(page.locator('.gallery-counter')).toHaveText('2 / 2');
-    await expect(mainImage).toHaveAttribute('src', secondImageUrl!);
+    await expect(page.locator('.gallery-counter')).toHaveText('2/5');
+    await expect(mainImage).toHaveAttribute('src', galleryUrls[1]);
     await expect(thumbnails.nth(1)).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('single, missing and invalid product images hide unnecessary navigation and use the fallback', async ({ page }) => {
+  test('single, missing and invalid product images hide navigation without inserting a hardcoded image', async ({ page }) => {
     await page.goto('/product/gentle-baby-lotion');
     await expect(page.locator('.gallery-main > img')).toBeVisible();
     await expect(page.locator('.gallery-thumbs')).toHaveCount(0);
@@ -207,14 +238,16 @@ test.describe('storefront routes and quality', () => {
       await route.fulfill({ response, json: payload });
     });
     await page.reload();
-    await expect(page.locator('.gallery-main > img')).toHaveAttribute('src', '/images/ref/prod-muslin.webp');
+    await expect(page.locator('.gallery-unavailable')).toHaveText('No product images available');
+    await expect(page.locator('.gallery-main > img')).toHaveCount(0);
     await expect(page.locator('.gallery-thumbs')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /product image/i })).toHaveCount(0);
 
     imageScenario = 'invalid';
     await page.route('https://invalid.invalid/**', route => route.abort());
     await page.reload();
-    await expect(page.locator('.gallery-main > img')).toHaveAttribute('src', '/images/ref/prod-muslin.webp');
+    await expect(page.locator('.gallery-unavailable')).toHaveText('Image unavailable');
+    await expect(page.locator('.gallery-main > img')).toHaveCount(0);
     await expect(page.locator('.gallery-thumbs')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /product image/i })).toHaveCount(0);
   });
