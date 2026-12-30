@@ -366,9 +366,7 @@ export async function updateProduct(req, res) {
   res.json({ success: true, product });
 }
 
-export async function deleteProduct(req, res) {
-  const product = await Product.findById(req.params.id);
-  if (!product) throw new HttpError(404, 'Product not found');
+async function removeProduct(product, actor) {
   // Historical order protection: never permanently delete a product referenced
   // by an active/unsettled order, because cancellation/refund stock release needs
   // its variants. Settled historical orders keep full item snapshots and remain
@@ -398,7 +396,13 @@ export async function deleteProduct(req, res) {
     FeaturedProduct.deleteMany({ product: product._id }),
   ]);
   await product.deleteOne();
-  await ActivityLog.create({ actor: req.user._id, action: 'delete', entityType: 'Product', entityId: req.params.id, summary: `Deleted product ${product.name}` });
+  await ActivityLog.create({ actor, action: 'delete', entityType: 'Product', entityId: product._id.toString(), summary: `Deleted product ${product.name}` });
+}
+
+export async function deleteProduct(req, res) {
+  const product = await Product.findById(req.params.id);
+  if (!product) throw new HttpError(404, 'Product not found');
+  await removeProduct(product, req.user._id);
   res.json({ success: true });
 }
 
@@ -425,7 +429,7 @@ export async function restoreProduct(req, res) {
 export async function bulkUpdateProducts(req, res) {
   const schema = z.object({
     ids: z.array(z.string().refine(mongoose.isValidObjectId, 'Invalid product ID')).min(1).max(200),
-    action: z.enum(['set_age_groups', 'activate', 'deactivate', 'archive', 'restore']),
+    action: z.enum(['set_age_groups', 'activate', 'deactivate', 'archive', 'restore', 'delete']),
     ageGroups: ageGroupsSchema.optional(),
   }).superRefine((data, ctx) => {
     if (data.action === 'set_age_groups' && !data.ageGroups) {
@@ -434,6 +438,62 @@ export async function bulkUpdateProducts(req, res) {
   });
   const { ids, action, ageGroups } = schema.parse(req.body);
   const uniqueIds = [...new Set(ids)];
+  if (action === 'delete') {
+    const foundProducts = await Product.find({ _id: { $in: uniqueIds } });
+    if (foundProducts.length !== uniqueIds.length) {
+      throw new HttpError(404, 'One or more selected products no longer exist. No products were deleted; refresh the list and try again.');
+    }
+    const productsById = new Map(foundProducts.map(product => [product._id.toString(), product]));
+    const products = uniqueIds.map(id => productsById.get(id));
+    const requestedIds = new Set(uniqueIds);
+    const activeOrders = await Order.find({
+      'items.product': { $in: uniqueIds },
+      fulfillmentStatus: { $nin: ['cancelled', 'delivered', 'returned'] },
+    }).select('items.product').lean();
+    const protectedIds = new Set(activeOrders.flatMap(order =>
+      (order.items || []).map(item => String(item.product)).filter(id => requestedIds.has(id))
+    ));
+    if (protectedIds.size) {
+      const protectedProducts = products.filter(product => protectedIds.has(product._id.toString()));
+      const names = protectedProducts.slice(0, 3).map(product => product.name).join(', ');
+      const remaining = protectedProducts.length - 3;
+      throw new HttpError(
+        400,
+        `No products were deleted. ${protectedProducts.length} selected product(s) are in active orders (${names}${remaining > 0 ? ` and ${remaining} more` : ''}); archive them instead.`
+      );
+    }
+
+    const deletedProducts = [];
+    const failures = [];
+    for (const product of products) {
+      try {
+        await removeProduct(product, req.user._id);
+        deletedProducts.push({ id: product._id.toString(), name: product.name });
+      } catch (error) {
+        failures.push({
+          id: product._id.toString(),
+          name: product.name,
+          message: error instanceof Error ? error.message : 'Unexpected product deletion failure.',
+        });
+        break;
+      }
+    }
+    const notAttempted = products.length - deletedProducts.length - failures.length;
+    await ActivityLog.create({
+      actor: req.user._id,
+      action: 'bulk_delete',
+      entityType: 'Product',
+      entityId: 'bulk',
+      summary: `Bulk deleted ${deletedProducts.length} of ${products.length} selected product(s)`,
+    });
+    return res.json({
+      success: failures.length === 0,
+      deleted: deletedProducts.length,
+      deletedProducts,
+      failures,
+      notAttempted,
+    });
+  }
   const patch = {};
   if (action === 'set_age_groups') {
     patch.ageGroups = normalizeAgeGroupSelection(ageGroups);

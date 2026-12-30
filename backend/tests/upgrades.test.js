@@ -332,6 +332,11 @@ test('product lifecycle: active toggle, archive/restore, permanent deletion and 
   assert.equal((await req(`/api/catalog/products/${slug}`)).status, 200);
 
   // F-23: permanent deletion is blocked while an active order references the product.
+  const blockedBulkDelete = await req('/api/admin/products/bulk', {
+    method: 'POST', cookie: adminCookie, json: { ids: [id], action: 'delete' },
+  });
+  assert.equal(blockedBulkDelete.status, 400);
+  assert.ok(await models.Product.findById(id), 'bulk deletion must not partially delete an order-protected batch');
   const blockedDelete = await req(`/api/admin/products/${id}`, { method: 'DELETE', cookie: adminCookie });
   assert.equal(blockedDelete.status, 400);
   const cancelledOrder = await req(`/api/admin/orders/${orderId}/status`, {
@@ -345,6 +350,32 @@ test('product lifecycle: active toggle, archive/restore, permanent deletion and 
   const order = await models.Order.findById(orderId);
   assert.equal(order.items[0].name, 'Lifecycle Onesie');
   assert.equal(order.items[0].sku, 'TEST-ROM-03');
+});
+
+test('bulk product deletion permanently removes every selected product', async () => {
+  const cookie = await login('upgadmin@test.local', 'AdminPass123!');
+  const create = (name, sku) => req('/api/admin/products', {
+    method: 'POST',
+    cookie,
+    json: productPayload({
+      name,
+      variants: [{ ...productPayload().variants[0], sku }],
+    }),
+  });
+  const first = await create('Bulk Delete Romper One', 'BULK-DEL-01');
+  const second = await create('Bulk Delete Romper Two', 'BULK-DEL-02');
+  assert.equal(first.status, 201, JSON.stringify(first.data));
+  assert.equal(second.status, 201, JSON.stringify(second.data));
+  const ids = [first.data.product._id, second.data.product._id];
+
+  const result = await req('/api/admin/products/bulk', {
+    method: 'POST', cookie, json: { ids, action: 'delete' },
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.equal(result.data.deleted, 2);
+  assert.deepEqual(result.data.failures, []);
+  assert.equal(await models.Product.countDocuments({ _id: { $in: ids } }), 0);
+  assert.equal(await models.ProductVariant.countDocuments({ product: { $in: ids } }), 0);
 });
 
 test('product-specific reviews with verified purchase, rating summary and admin moderation', async () => {

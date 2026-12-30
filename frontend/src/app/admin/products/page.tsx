@@ -93,14 +93,32 @@ export default function AdminProductsPage() {
     /* eslint-disable-next-line */
   }, [status, ageFilter, page, limit]);
 
-  const bulkAction = async (action: string, ageGroups?: string[]) => {
+  const bulkAction = async (action: 'set_age_groups' | 'activate' | 'deactivate' | 'archive' | 'restore' | 'delete', ageGroups?: string[]) => {
     if (!selectedIds.length) { setErr('Select at least one product first.'); return; }
+    if (action === 'delete' && !confirm(
+      `Permanently delete ${selectedIds.length} selected product(s)? This cannot be undone. Products in active orders are protected, and no products will be deleted if any selected product is protected.`
+    )) return;
     setErr(''); setMsg('');
     try {
       const res = await api('/admin/products/bulk', { method: 'POST', json: { ids: selectedIds, action, ...(ageGroups ? { ageGroups } : {}) } });
-      setMsg(`Updated ${res.updated} product(s).`);
+      if (action === 'delete') {
+        if (res.failures?.length) {
+          const failure = res.failures[0];
+          setErr(`Deleted ${res.deleted} product(s), then could not delete ${failure.name}: ${failure.message}${res.notAttempted ? ` ${res.notAttempted} product(s) were not attempted.` : ''}`);
+        } else {
+          setMsg(`Permanently deleted ${res.deleted} product(s).`);
+        }
+        if (res.deleted === products.length && page > 1 && res.notAttempted === 0) {
+          setSelectedIds([]);
+          setPage(current => Math.max(1, current - 1));
+        } else {
+          load().catch((error: any) => setErr(error.message || 'Could not refresh the product list.'));
+        }
+      } else {
+        setMsg(`Updated ${res.updated} product(s).`);
+        load().catch((error: any) => setErr(error.message || 'Could not refresh the product list.'));
+      }
       setShowBulkAge(false);
-      load();
     } catch (e: any) { setErr(e.message); }
   };
   const deriveAgeGroups = async () => {
@@ -353,6 +371,10 @@ export default function AdminProductsPage() {
             <button type="button" disabled={!selectedIds.length} onClick={() => bulkAction('deactivate')}>Deactivate</button>
             <button type="button" disabled={!selectedIds.length} onClick={() => bulkAction('archive')}>Archive</button>
             <button type="button" disabled={!selectedIds.length} onClick={() => bulkAction('restore')}>Restore</button>
+            <button type="button" className="btn btn-outline btn-sm" disabled={!selectedIds.length}
+              onClick={() => bulkAction('delete')} style={{ color: 'var(--rose)', borderColor: 'var(--rose)' }}>
+              Delete selected
+            </button>
           </div>
         </div>
         {showBulkAge && (

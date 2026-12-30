@@ -162,6 +162,40 @@ test.describe('storefront routes and quality', () => {
     await expect(page.getByText('73 currently visible on /shop')).toBeVisible();
   });
 
+  test('admin can permanently delete all selected products with confirmation', async ({ page }) => {
+    let deleted = false;
+    let bulkRequest: { ids: string[]; action: string } | null = null;
+    const products = [
+      { _id: '64b000000000000000000001', name: 'Bulk Delete One', category: { name: 'Babycare' }, ageGroups: [], variantSummary: { count: 1, totalStock: 2 }, isActive: true, isArchived: false },
+      { _id: '64b000000000000000000002', name: 'Bulk Delete Two', category: { name: 'Babycare' }, ageGroups: [], variantSummary: { count: 1, totalStock: 3 }, isActive: true, isArchived: false },
+    ];
+    await page.route(/\/api\/admin\/products\?/, route => route.fulfill({
+      json: { success: true, products: deleted ? [] : products, total: deleted ? 0 : products.length, page: 1, pages: 1 },
+    }));
+    await page.route('**/api/admin/categories', route => route.fulfill({
+      json: { success: true, categories: [] },
+    }));
+    await page.route('**/api/catalog/products?limit=1', route => route.fulfill({
+      json: { success: true, products: [], total: deleted ? 0 : products.length, page: 1, pages: 1 },
+    }));
+    await page.route('**/api/admin/products/bulk', async route => {
+      bulkRequest = route.request().postDataJSON();
+      deleted = true;
+      await route.fulfill({
+        json: { success: true, deleted: products.length, deletedProducts: products.map(({ _id, name }) => ({ id: _id, name })), failures: [], notAttempted: 0 },
+      });
+    });
+    page.on('dialog', dialog => dialog.accept());
+
+    await login(page, ADMIN, '/admin/products');
+    await page.getByRole('checkbox', { name: 'Select all products on this page' }).check();
+    await expect(page.getByText('2 selected')).toBeVisible();
+    await page.getByRole('button', { name: 'Delete selected' }).click();
+    await expect(page.getByText('Permanently deleted 2 product(s).')).toBeVisible();
+    await expect(page.getByText('No products found')).toBeVisible();
+    expect(bulkRequest).toEqual({ ids: products.map(product => product._id), action: 'delete' });
+  });
+
   test('product gallery thumbnails, controls, keyboard and mobile swipe stay synchronized', async ({ page }) => {
     let galleryUrls: string[] = [];
     await page.route('**/api/catalog/products/abc-babycare-product', async route => {
